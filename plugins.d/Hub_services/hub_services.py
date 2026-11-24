@@ -105,6 +105,15 @@ def run():
     console.width = min(width, max(40, shutil.get_terminal_size((80, 24)).columns - 4))
     try:
         current = invoke("status", "--local")
+        if current.get("status") == "error":
+            show(current)
+            return
+        if current.get("connection_status") == "disconnected":
+            connect()
+            return
+        if current.get("connection_status") != "linked":
+            message(TITLE, "Hub connection status is unavailable. Check the connection and try again.")
+            return
         linked = current.get("connection_status") == "linked"
         choices = []
         if not linked:

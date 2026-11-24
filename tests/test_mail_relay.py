@@ -40,19 +40,30 @@ class MailRelayTest(unittest.TestCase):
         self.assertIn("Reconnect", [item[0] for item in self.console.menu.call_args.args[2]])
         self.assertEqual("Status", self.console.menu.call_args.args[2][0][0])
 
-    def test_disconnected_menu_hides_irrelevant_test_and_disconnect(self):
-        self.console.menu.return_value = ("cancel", "")
-        with patch.object(wizard, "invoke", return_value={"status": "disconnected"}) as invoke:
+    def test_disconnected_connection_starts_without_a_single_option_menu(self):
+        with patch.object(wizard, "invoke", return_value={"status": "disconnected", "connection_status": "disconnected"}) as invoke, \
+             patch.object(wizard, "connect") as connect:
             wizard.run()
-        self.assertEqual([item[0] for item in self.console.menu.call_args.args[2]], ["Hub"])
+        connect.assert_called_once_with()
+        self.console.menu.assert_not_called()
         invoke.assert_called_once_with("status", "--local")
         self.assertEqual(self.console.width, 65)
 
     def test_cancel_does_not_change_existing_relay(self):
         self.console.menu.return_value = ("cancel", "")
-        with patch.object(wizard, "invoke", return_value={"status": "ready", "host": "smtp.example"}) as invoke:
+        with patch.object(wizard, "invoke", return_value={"status": "ready", "connection_status": "linked", "host": "smtp.example"}) as invoke:
             wizard.run()
         invoke.assert_called_once_with("status", "--local")
+
+    def test_unavailable_state_does_not_start_a_connection(self):
+        for state in ({"status": "error", "message": "Cannot check Hub."}, {}, {"status": "unknown"}):
+            with self.subTest(state=state), patch.object(wizard, "invoke", return_value=state), \
+                 patch.object(wizard, "connect") as connect:
+                self.console.reset_mock()
+                wizard.run()
+                connect.assert_not_called()
+                self.console.menu.assert_not_called()
+                self.console.msgbox.assert_called_once()
 
     def test_connect_uses_shared_live_terminal_ui_without_duplicate_pairing(self):
         with patch.object(wizard.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run, \

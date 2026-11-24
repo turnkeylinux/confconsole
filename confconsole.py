@@ -720,6 +720,8 @@ class Console:
         no_tags: bool = False,
         preserve_tags: bool = False,
     ) -> tuple[str, str]:
+        if len(choices) == 1:
+            return "ok", choices[0][0]
         height = self.height
         menu_height = len(choices) + 1
         if compact:
@@ -961,6 +963,23 @@ class TurnkeyConsole:
             if any(path == root for root, _ in NETWORKING_PLUGINS.values()):
                 continue
             if os.path.dirname(path) == PLUGIN_PATH:
+                if path == os.path.dirname(HUB_SERVICES_PLUGIN):
+                    state = local_hub_status()
+                    services = state.get("services")
+                    device = state.get("device_id") or (services.get("device_id") if isinstance(services, dict) else None)
+                    snapshot = getattr(self, "_hub_status_snapshot", None)
+                    if (state.get("connection_status") == "linked" and device
+                            and device == getattr(self, "_hub_status_device", None)
+                            and isinstance(snapshot, dict)):
+                        state = merge_hub_snapshot(state, snapshot, device)
+                    connection = state.get("connection_status")
+                    if connection == "disconnected":
+                        items.append(("Connect to Hub", "Get free DNS and email delivery"))
+                        continue
+                    if connection != "linked":
+                        items.append(("Hub connection", "Check Hub connection"))
+                        plugin_map["Hub connection"] = plug
+                        continue
                 if isinstance(plug, plugin.Plugin) and hasattr(
                     plug.module, "run"
                 ):
@@ -1843,6 +1862,8 @@ class TurnkeyConsole:
         if retcode is not self.OK:
             return "usage"
 
+        if choice == "Connect to Hub":
+            return "connect_hub"
         if choice in plugin_map:
             return plugin_map[choice].path
 

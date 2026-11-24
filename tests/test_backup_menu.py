@@ -20,7 +20,7 @@ class BackupMenuTests(unittest.TestCase):
         console.width, console.height = 65, 22
         console._wrapper = Mock(side_effect=[('ok', ''), ('ok', 'Backup')])
         with patch('confconsole.get_terminal_size', return_value=confconsole.os.terminal_size((80, 24))):
-            code, choice = console.menu('Backups', 'Status', [('Backup', 'Create a backup')], compact=True, pad=True)
+            code, choice = console.menu('Backups', 'Status', [('Backup', 'Create a backup'), ('Restore', 'Restore')], compact=True, pad=True)
         self.assertEqual((code, choice), ('ok', 'Backup'))
         self.assertEqual(console._wrapper.call_count, 2)
         self.assertEqual(console._wrapper.call_args.kwargs['default_item'], 'Backup')

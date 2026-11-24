@@ -37,6 +37,55 @@ class NavigationTest(unittest.TestCase):
         self.console.menu.assert_not_called()
         self.assertEqual(m.path_map[str(path)].run(), 'advanced')
 
+    def test_shared_console_skips_single_option_menu(self):
+        console = confconsole.Console.__new__(confconsole.Console)
+        console._wrapper = Mock()
+        self.assertEqual(console.menu('Choose', 'Choose one', [('only', 'The only action')]), ('ok', 'only'))
+        console._wrapper.assert_not_called()
+
+    def test_hub_advanced_entry_tracks_local_connection_without_network(self):
+        directory = self.root / 'Hub_services'
+        self.script(directory, 'hub_services')
+        manager = self.manager()
+        with patch.object(confconsole, 'Console', return_value=self.console), \
+             patch.object(confconsole, 'PLUGIN_PATH', str(self.root)), \
+             patch.object(confconsole, 'HUB_SERVICES_PLUGIN', str(directory / 'hub_services.py')), \
+             patch.object(confconsole, 'NETWORKING_PLUGINS', {}), \
+             patch.object(confconsole.conf, 'Conf', return_value=Mock(networking=False)), \
+             patch.object(confconsole, 'remote_hub_status') as remote:
+            ui = confconsole.TurnkeyConsole(manager, plugin.EventManager())
+            ui._get_filtered_ifnames = Mock(return_value=['eth0'])
+            with patch.object(confconsole, 'local_hub_status', return_value={'connection_status': 'disconnected'}):
+                menu, mapping = ui._get_advmenu()
+                self.assertIn(('Connect to Hub', 'Get free DNS and email delivery'), menu)
+                self.assertNotIn('Hub services', [label for label, _ in menu])
+                self.console.menu.return_value = ('ok', 'Connect to Hub')
+                self.assertEqual(ui.advanced(), 'connect_hub')
+                with patch.object(confconsole.subprocess, 'run', return_value=Mock(returncode=0)) as connect:
+                    self.assertEqual(ui.connect_hub(), 'usage')
+                    connect.assert_called_once_with(['/usr/lib/inithooks/bin/hubservices.py', '--relink'])
+            with patch.object(confconsole, 'local_hub_status', return_value={'connection_status': 'linked'}):
+                menu, mapping = ui._get_advmenu()
+                self.assertIn('Hub services', [label for label, _ in menu])
+                self.assertIn('Hub services', mapping)
+                self.assertNotIn('Connect to Hub', [label for label, _ in menu])
+            device = 'a' * 32
+            ui._hub_status_device = device
+            ui._hub_status_snapshot = {'device_id': device, 'connection_status': 'disconnected', 'reason': 'revoked'}
+            with patch.object(confconsole, 'local_hub_status', return_value={'connection_status': 'linked', 'device_id': device}):
+                menu, _ = ui._get_advmenu()
+                self.assertIn('Connect to Hub', [label for label, _ in menu])
+                self.assertNotIn('Hub services', [label for label, _ in menu])
+            with patch.object(confconsole, 'local_hub_status', return_value={'connection_status': 'linked', 'device_id': 'b' * 32}):
+                menu, _ = ui._get_advmenu()
+                self.assertIn('Hub services', [label for label, _ in menu])
+            with patch.object(confconsole, 'local_hub_status', return_value={}):
+                menu, mapping = ui._get_advmenu()
+                self.assertIn(('Hub connection', 'Check Hub connection'), menu)
+                self.assertIn('Hub connection', mapping)
+                self.assertNotIn('Connect to Hub', [label for label, _ in menu])
+            remote.assert_not_called()
+
     def test_nested_collapsed_directories_return_to_visible_menu(self):
         visible = self.root / 'Visible'
         path = self.script(visible / 'Only' / 'Nested', 'action')
