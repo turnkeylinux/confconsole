@@ -212,7 +212,7 @@ def local_dynamic_dns_hostname(device_id: str, registry_dir="/var/lib/hubdns") -
 
 
 def security_updates_status() -> str:
-    """Show the scheduled update outcome, independently of manual installs."""
+    """Show daily status, or the first manual run before a daily run exists."""
     if not os.path.isfile(SECURITY_UPDATES_COMMAND):
         return "Status unavailable"
     try:
@@ -226,12 +226,51 @@ def security_updates_status() -> str:
         if not isinstance(daily, dict):
             return "Status unavailable"
         outcome = daily.get("result")
-        if outcome == "unknown":
+        skipped = status.get("source") == "setup" and status.get("result") == "skipped"
+        if skipped and outcome == "success" and daily.get("last_success") and status.get("last_attempt"):
+            skipped = daily["last_success"] < status["last_attempt"]
+        if skipped and outcome not in ("failed", "interrupted"):
+            text = "Skipped during setup"
+        elif (status.get("source") == "manual" and status.get("result") in ("failed", "interrupted", "unknown")
+              and status.get("last_attempt") and outcome not in ("failed", "interrupted", "running")
+              and (daily.get("last_attempt") is None or status["last_attempt"] >= daily["last_attempt"])):
+            text = "Manual update failed" if status["result"] != "unknown" else "Update could not be verified"
+        elif outcome == "unknown" and daily.get("last_attempt") is None and status.get("source") == "manual":
+            manual = status.get("result")
+            if manual in ("failed", "interrupted"):
+                text = "Manual update failed"
+            elif manual == "running":
+                text = "Update in progress"
+            elif manual == "success":
+                attempt = datetime.fromisoformat(status["last_attempt"].replace("Z", "+00:00"))
+                success = datetime.fromisoformat(status["last_success"].replace("Z", "+00:00"))
+                if attempt.tzinfo is None or success.tzinfo is None:
+                    raise ValueError("update time has no timezone")
+                now = datetime.now().astimezone()
+                if success < attempt or success > now:
+                    raise ValueError("invalid successful update time")
+                success = success.astimezone()
+                date = "today " + success.strftime("%H:%M") if success.date() == now.date() else success.strftime("%Y-%m-%d %H:%M")
+                text = f"Successful {date} (manual)"
+            else:
+                text = "Status unavailable"
+        elif outcome == "unknown":
             text = "Status unavailable"
         elif outcome == "running":
             text = "Daily update running"
         elif outcome in ("failed", "interrupted"):
             text = "Daily update failed"
+            if status.get("source") == "manual" and status.get("result") == "success":
+                try:
+                    attempt = datetime.fromisoformat(status["last_attempt"].replace("Z", "+00:00"))
+                    success = datetime.fromisoformat(status["last_success"].replace("Z", "+00:00"))
+                    now = datetime.now().astimezone()
+                    if attempt.tzinfo is not None and success.tzinfo is not None and attempt <= success <= now:
+                        success = success.astimezone()
+                        date = success.strftime("%H:%M") if success.date() == now.date() else success.strftime("%Y-%m-%d")
+                        text = f"Daily failed; manual success {date}"
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    pass
         elif outcome == "success":
             attempt = datetime.fromisoformat(daily["last_attempt"].replace("Z", "+00:00"))
             success = datetime.fromisoformat(daily["last_success"].replace("Z", "+00:00"))
@@ -1217,7 +1256,8 @@ class TurnkeyConsole:
 
         log.info(log_msg)
         update_status = security_updates_status()
-        update_failed = update_status.startswith("Daily update failed")
+        update_failed = update_status.startswith(("Daily update failed", "Daily failed;", "Manual update failed",
+                                                  "Update could not be verified", "Skipped during setup"))
         text += "\n\n" + hub_service_lines(
             hub_state, tklbam_status, notification_recipient(), dns_hostname, compact, update_status,
         )
@@ -1244,14 +1284,26 @@ class TurnkeyConsole:
         # On short terminals, the full-height dialog covers the backtitle.
         display_options = {"backtitle": ""} if terminal.lines <= 24 else {}
         try:
-            if backup_action and (not update_failed or show_three):
+            if show_three:
+                retcode = self.console.actionbox(
+                    f"{hostname} app services", text, "Install security updates", default_button_label,
+                    extra_label=backup_action, **display_options,
+                )
+                if retcode == self.OK:
+                    return "install_security_updates"
+                if retcode == "extra":
+                    if backup_action == "Connect to Hub":
+                        return "connect_hub"
+                    if backup_action == "Manage backups":
+                        return "backup_help"
+                    return "backup_setup" if backup_state == 11 else "backup_create"
+                return default_return_value
+
+            if backup_action and not update_failed:
                 retcode = self.console.actionbox(
                     f"{hostname} app services", text, backup_action, default_button_label,
                     **display_options,
-                    **({"extra_label": "Install security updates"} if update_failed else {}),
                 )
-                if retcode == "extra" and update_failed:
-                    return "install_security_updates"
                 if retcode == self.OK:
                     if backup_action == "Connect to Hub":
                         return "connect_hub"

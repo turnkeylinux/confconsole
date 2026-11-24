@@ -23,13 +23,15 @@ Open **Security updates** in **System settings** to choose an action:
 
 TurnKey servers install security updates daily by default. The main screen
 shows the result of the last daily run and offers **Install security updates**
-if it failed. The update output appears in the terminal; on failure, press
-Enter after reading the error to return to Confconsole.
+if the first update was skipped or the last daily run failed. Before the first
+daily run, it shows the result of a manual update. The update output appears
+in the terminal; on failure, press Enter after reading the error to return to
+Confconsole.
 
 From a shell, run ``sudo security-updates`` to install updates or
 ``sudo security-updates --status`` to inspect the daily update status and
 diagnostics. A manual installation leaves the last daily result visible
-until the next scheduled run.
+when the daily run failed, so the schedule can be checked on the next run.
 
 Hostname
 --------

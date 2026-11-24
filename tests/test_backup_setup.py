@@ -220,10 +220,27 @@ class MainScreenTests(unittest.TestCase):
         terminal = os.terminal_size((100, 30))
         with patch('confconsole.security_updates_status', return_value='Daily update failed'), \
              patch('confconsole.get_terminal_size', return_value=terminal):
-            ui, result = self.run_screen('extra')
+            ui, result = self.run_screen('ok')
         self.assertEqual(result, 'install_security_updates')
-        self.assertEqual(ui.console.actionbox.call_args.args[2:], ('Set up backups', 'Advanced Menu'))
-        self.assertEqual(ui.console.actionbox.call_args.kwargs['extra_label'], 'Install security updates')
+        self.assertEqual(ui.console.actionbox.call_args.args[2:], ('Install security updates', 'Advanced Menu'))
+        self.assertEqual(ui.console.actionbox.call_args.kwargs['extra_label'], 'Set up backups')
+
+    def test_skipped_update_takes_priority_over_backups(self):
+        for columns in (80, 100):
+            with self.subTest(columns=columns), \
+                 patch('confconsole.security_updates_status', return_value='Skipped during setup'), \
+                 patch('confconsole.get_terminal_size', return_value=os.terminal_size((columns, 30))):
+                ui, result = self.run_screen('ok')
+                self.assertEqual(result, 'install_security_updates')
+                self.assertEqual(ui.console.actionbox.call_args.args[2], 'Install security updates')
+                if columns == 100:
+                    self.assertEqual(ui.console.actionbox.call_args.kwargs['extra_label'], 'Set up backups')
+
+    def test_skipped_update_keeps_backup_action_available_on_wide_screen(self):
+        with patch('confconsole.security_updates_status', return_value='Skipped during setup'), \
+             patch('confconsole.get_terminal_size', return_value=os.terminal_size((100, 30))):
+            _, result = self.run_screen('extra')
+        self.assertEqual(result, 'backup_setup')
 
     def test_install_runs_shared_terminal_flow_and_returns_to_usage(self):
         ui = confconsole.TurnkeyConsole.__new__(confconsole.TurnkeyConsole)
