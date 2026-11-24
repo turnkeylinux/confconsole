@@ -58,6 +58,8 @@ class NavigationTest(unittest.TestCase):
             with patch.object(confconsole, 'local_hub_status', return_value={'connection_status': 'disconnected'}):
                 menu, mapping = ui._get_advmenu()
                 self.assertIn(('Connect to Hub', 'Get free DNS and email delivery'), menu)
+                labels = [label for label, _ in menu]
+                self.assertEqual(labels.index('Connect to Hub') + 1, labels.index('Backup'))
                 self.assertNotIn('Hub services', [label for label, _ in menu])
                 self.console.menu.return_value = ('ok', 'Connect to Hub')
                 self.assertEqual(ui.advanced(), 'connect_hub')
@@ -66,6 +68,8 @@ class NavigationTest(unittest.TestCase):
                     connect.assert_called_once_with(['/usr/lib/inithooks/bin/hubservices.py', '--relink'])
             with patch.object(confconsole, 'local_hub_status', return_value={'connection_status': 'linked'}):
                 menu, mapping = ui._get_advmenu()
+                labels = [label for label, _ in menu]
+                self.assertLess(labels.index('Backup'), labels.index('Hub services'))
                 self.assertIn('Hub services', [label for label, _ in menu])
                 self.assertIn('Hub services', mapping)
                 self.assertNotIn('Connect to Hub', [label for label, _ in menu])
@@ -74,10 +78,14 @@ class NavigationTest(unittest.TestCase):
             ui._hub_status_snapshot = {'device_id': device, 'connection_status': 'disconnected', 'reason': 'revoked'}
             with patch.object(confconsole, 'local_hub_status', return_value={'connection_status': 'linked', 'device_id': device}):
                 menu, _ = ui._get_advmenu()
+                labels = [label for label, _ in menu]
+                self.assertEqual(labels.index('Connect to Hub') + 1, labels.index('Backup'))
                 self.assertIn('Connect to Hub', [label for label, _ in menu])
                 self.assertNotIn('Hub services', [label for label, _ in menu])
             with patch.object(confconsole, 'local_hub_status', return_value={'connection_status': 'linked', 'device_id': 'b' * 32}):
                 menu, _ = ui._get_advmenu()
+                labels = [label for label, _ in menu]
+                self.assertLess(labels.index('Backup'), labels.index('Hub services'))
                 self.assertIn('Hub services', [label for label, _ in menu])
             with patch.object(confconsole, 'local_hub_status', return_value={}):
                 menu, mapping = ui._get_advmenu()

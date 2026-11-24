@@ -952,6 +952,7 @@ class TurnkeyConsole:
             items.append(("Networking", "IP settings, encryption, and proxy"))
 
         items.append(("Updates", "Install security updates now"))
+        backup_index = len(items)
         items.append(("Backup", "Manage backups and restores"))
 
         if self.installer.available:
@@ -974,7 +975,7 @@ class TurnkeyConsole:
                         state = merge_hub_snapshot(state, snapshot, device)
                     connection = state.get("connection_status")
                     if connection == "disconnected":
-                        items.append(("Connect to Hub", "Get free DNS and email delivery"))
+                        items.insert(backup_index, ("Connect to Hub", "Get free DNS and email delivery"))
                         continue
                     if connection != "linked":
                         items.append(("Hub connection", "Check Hub connection"))
