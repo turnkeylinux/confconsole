@@ -26,12 +26,19 @@ class BackupMenuTests(unittest.TestCase):
         self.assertEqual(console._wrapper.call_args.kwargs['default_item'], 'Backup')
 
     @patch('confconsole.conf.Conf')
-    def test_advanced_menu_places_backup_after_networking(self, conf):
+    def test_advanced_menu_places_updates_between_networking_and_backup(self, conf):
         conf.return_value.networking = True
         self.ui.installer = Mock(available=False)
         self.ui.pluginManager = Mock(path_map={})
         items, _ = self.ui._get_advmenu()
-        self.assertEqual([item[0] for item in items[:2]], ['Networking', 'Backup'])
+        self.assertEqual(items[:3], [('Networking', 'IP settings, encryption, and proxy'),
+                                    ('Updates', 'Install security updates now'),
+                                    ('Backup', 'Manage backups and restores')])
+
+    def test_updates_action_runs_installer_then_returns_to_main_screen(self):
+        with patch('confconsole.run_security_updates') as run:
+            self.assertEqual(self.ui._adv_updates(), 'usage')
+        run.assert_called_once_with()
 
     @patch('confconsole.subprocess.run')
     @patch('confconsole.hub_link_status', side_effect=['hub.turnkeylinux.org: NOT CONNECTED',
