@@ -32,13 +32,22 @@ class BackupMenuTests(unittest.TestCase):
         self.ui.pluginManager = Mock(path_map={})
         items, _ = self.ui._get_advmenu()
         self.assertEqual(items[:3], [('Networking', 'IP settings, encryption, and proxy'),
-                                    ('Updates', 'Install security updates now'),
+                                    ('Security updates', 'Install security updates now'),
                                     ('Backup', 'Manage backups and restores')])
 
     def test_updates_action_runs_installer_then_returns_to_main_screen(self):
         with patch('confconsole.run_security_updates') as run:
             self.assertEqual(self.ui._adv_updates(), 'usage')
         run.assert_called_once_with()
+
+    def test_security_updates_menu_selection_routes_to_installer(self):
+        self.ui.appname = 'TurnKey'
+        self.ui._get_filtered_ifnames = Mock(return_value=['eth0'])
+        self.ui._get_advmenu = Mock(return_value=([('Security updates', 'Install security updates now')], {}))
+        self.ui.console.width = 65
+        self.ui.console.menu.return_value = (self.ui.OK, 'Security updates')
+        self.assertEqual(self.ui.advanced(), '_adv_updates')
+        self.assertEqual(self.ui.console.width, 65)
 
     @patch('confconsole.subprocess.run')
     @patch('confconsole.hub_link_status', side_effect=['hub.turnkeylinux.org: NOT CONNECTED',

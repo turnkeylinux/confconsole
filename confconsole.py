@@ -951,7 +951,7 @@ class TurnkeyConsole:
         if self._get_networking_menu():
             items.append(("Networking", "IP settings, encryption, and proxy"))
 
-        items.append(("Updates", "Install security updates now"))
+        items.append(("Security updates", "Install security updates now"))
         backup_index = len(items)
         items.append(("Backup", "Manage backups and restores"))
 
@@ -1853,18 +1853,28 @@ class TurnkeyConsole:
 
         items, plugin_map = self._get_advmenu()
 
-        retcode, choice = self.console.menu(
-            "Advanced Menu",
-            self.appname + " Advanced Menu\n",
-            items,
-            no_cancel=no_cancel,
-        )
+        width = self.console.width
+        terminal = get_terminal_size((80, 24))
+        if isinstance(width, int):
+            self.console.width = min(max(width, 72), terminal.columns - 4)
+        try:
+            retcode, choice = self.console.menu(
+                "Advanced Menu",
+                self.appname + " Advanced Menu\n",
+                items,
+                no_cancel=no_cancel,
+                preserve_tags=True,
+            )
+        finally:
+            self.console.width = width
 
         if retcode is not self.OK:
             return "usage"
 
         if choice == "Connect to Hub":
             return "connect_hub"
+        if choice == "Security updates":
+            return "_adv_updates"
         if choice in plugin_map:
             return plugin_map[choice].path
 
