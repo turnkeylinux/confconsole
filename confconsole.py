@@ -57,7 +57,7 @@ PROXY_PLUGIN_PATH = os.path.join(PLUGIN_PATH, "Proxy_Settings")
 LETS_ENCRYPT_PLUGIN_PATH = os.path.join(PLUGIN_PATH, "Lets_Encrypt")
 HUB_SERVICES_PLUGIN = os.path.join(PLUGIN_PATH, "Hub_services", "hub_services.py")
 NETWORKING_PLUGINS = {
-    "Free HTTPS certificate": (LETS_ENCRYPT_PLUGIN_PATH, "Set up HTTPS and renewal"),
+    "HTTPS certificates": (LETS_ENCRYPT_PLUGIN_PATH, "Get free certificates and renew"),
     "Proxy settings": (PROXY_PLUGIN_PATH, "Configure the APT proxy"),
 }
 BACKUP_LOG = "/var/log/tklbam-backup"
@@ -2192,7 +2192,7 @@ class TurnkeyConsole:
         if not items:
             return "advanced"
         code, choice = self.console.menu(
-            "Networking", "Choose a setting", items, compact=True
+            "Networking", "Choose a setting", items, compact=True, preserve_tags=True
         )
         if code != self.OK:
             return "advanced"
