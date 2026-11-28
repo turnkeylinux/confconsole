@@ -83,6 +83,95 @@ if __name__ == '__main__':
     unittest.main()
 
 class NetworkBridgeTests(unittest.TestCase):
+    def test_automatic_outward_bridge_is_listed_and_selectable(self):
+        from pathlib import Path
+        import tempfile
+        config = types.SimpleNamespace(networking=True, default_nic=None, set_default_nic=Mock())
+        backend = types.SimpleNamespace(get_ipconf=Mock(return_value=('192.0.2.1', None, None, [])))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'br0' / 'brif').mkdir(parents=True)
+            (root / 'br0' / 'brif' / 'eth0').touch()
+            for name in ('eth0', 'eth1', 'br-unused'):
+                (root / name).mkdir()
+            registry = Registry()
+            network.register(registry)
+            context = Context(io.StringIO(), io.StringIO(), io.StringIO())
+            with patch.object(network, 'INTERFACES', root), patch.object(network, '_configuration', return_value=config), \
+                 patch('management_status._network_snapshot', return_value={'interface': 'br0'}), \
+                 patch.dict('sys.modules', {'ifutil': backend}):
+                self.assertEqual(['br0', 'eth1'], registry.dispatch(['network', 'interface', 'list'], context).data['interfaces'])
+                result = registry.dispatch(['network', 'interface', 'default', 'br0', '--yes'], context)
+                self.assertEqual('ok', result.status)
+                config.set_default_nic.assert_called_once_with('br0')
+                self.assertEqual('error', registry.dispatch(['network', 'interface', 'default', 'br-unused', '--yes'], context).status)
+
+    def test_ipv6_only_bridge_can_be_selected_with_confirmation(self):
+        from pathlib import Path
+        import tempfile
+        config = types.SimpleNamespace(networking=True, default_nic=None, set_default_nic=Mock())
+        backend = types.SimpleNamespace(get_ipconf=Mock(return_value=(None, None, None, [])),
+                                        get_ipv6conf=Mock(return_value=('2001:db8::1', 64)))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'br0').mkdir()
+            registry = Registry()
+            network.register(registry)
+            context = Context(io.StringIO(), io.StringIO(), io.StringIO())
+            with patch.object(network, 'INTERFACES', root), patch.object(network, '_configuration', return_value=config), \
+                 patch('management_status._network_snapshot', return_value={'interface': 'br0'}), \
+                 patch.dict('sys.modules', {'ifutil': backend}):
+                self.assertEqual('error', registry.dispatch(['network', 'interface', 'default', 'br0'], context).status)
+                config.set_default_nic.assert_not_called()
+                self.assertEqual('ok', registry.dispatch(['network', 'interface', 'default', 'br0', '--yes'], context).status)
+                config.set_default_nic.assert_called_once_with('br0')
+                config.default_nic = 'br0'
+                self.assertEqual('ok', registry.dispatch(['network', 'interface', 'default', 'br0'], context).status)
+                config.set_default_nic.assert_called_once_with('br0')
+
+    def test_stale_configured_interface_falls_back_to_outward_bridge(self):
+        from pathlib import Path
+        import tempfile
+        config = types.SimpleNamespace(networking=True, default_nic='eth-missing', set_default_nic=Mock())
+        backend = types.SimpleNamespace(get_ipconf=Mock(return_value=('192.0.2.1', None, None, [])))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'br0').mkdir()
+            (root / 'br-unused').mkdir()
+            registry = Registry()
+            network.register(registry)
+            context = Context(io.StringIO(), io.StringIO(), io.StringIO())
+            with patch.object(network, 'INTERFACES', root), patch.object(network, '_configuration', return_value=config), \
+                 patch('management_status._network_snapshot', return_value={'interface': 'br0'}), \
+                 patch.dict('sys.modules', {'ifutil': backend}):
+                self.assertEqual(['br0'], registry.dispatch(['network', 'interface', 'list'], context).data['interfaces'])
+                self.assertEqual('ok', registry.dispatch(['network', 'interface', 'default', 'br0', '--yes'], context).status)
+                config.set_default_nic.assert_called_once_with('br0')
+
+    def test_no_bridges_skips_status_lookup(self):
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'eth0').mkdir()
+            with patch.object(network, 'INTERFACES', root), \
+                 patch.object(network, '_configuration', return_value=types.SimpleNamespace(default_nic='eth0')), \
+                 patch('management_status._network_snapshot') as snapshot:
+                self.assertEqual(['eth0'], network._names())
+                snapshot.assert_not_called()
+
+    def test_explicit_working_interface_does_not_add_irrelevant_bridge(self):
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'eth0').mkdir()
+            (root / 'br0').mkdir()
+            with patch.object(network, 'INTERFACES', root), \
+                 patch.object(network, '_configuration', return_value=types.SimpleNamespace(default_nic='eth0')), \
+                 patch('management_status._network_snapshot', return_value={'interface': 'eth0'}):
+                self.assertEqual(['eth0'], network._names())
+
     def test_configured_bridge_includes_bridge_and_excludes_members(self):
         from pathlib import Path
         import tempfile

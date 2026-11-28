@@ -53,6 +53,51 @@ class SystemTests(unittest.TestCase):
             self.assertEqual('http://proxy.example:8080', shown.data['url'])
             self.assertNotIn('secret', str(shown))
 
+    def test_proxy_show_uses_last_same_line_assignment_without_disclosing_credentials(self):
+        import json
+        import turnkey
+        plugin = system._plugin('Proxy_Settings/apt.py')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'proxy'
+            path.write_text('Acquire::http::Proxy ""; Acquire::http::Proxy '
+                            '"http://alice:EXAMPLE_SECRET@second.example";\n')
+            with patch.object(plugin, 'CONF', str(path)), patch.object(system, '_plugin', return_value=plugin), \
+                 patch.object(turnkey, 'load_extensions'):
+                for structured in (False, True):
+                    with self.subTest(structured=structured):
+                        output, error = io.StringIO(), io.StringIO()
+                        argv = (['--json'] if structured else []) + ['network', 'proxy', 'show']
+                        with patch('sys.stdout', output), patch('sys.stderr', error):
+                            self.assertEqual(0, turnkey.main(argv))
+                        self.assertNotIn('alice', output.getvalue() + error.getvalue())
+                        self.assertNotIn('EXAMPLE_SECRET', output.getvalue() + error.getvalue())
+                        data = json.loads(output.getvalue())
+                        self.assertEqual('http://second.example',
+                                         data['data']['url'] if structured else data['url'])
+
+    def test_proxy_show_rejects_malformed_values_without_disclosing_credentials(self):
+        from types import SimpleNamespace
+        for value in ('alice:EXAMPLE_SECRET@second.example',
+                      'http://alice:EXAMPLE_SECRET@second.example bad'):
+            with self.subTest(value=value):
+                plugin = SimpleNamespace(CONF='/nonexistent/apt-proxy', get_proxy=lambda: value)
+                with patch.object(system, '_plugin', return_value=plugin):
+                    result = self.registry.dispatch(['network', 'proxy', 'show'], self.context)
+                self.assertEqual(1, result.exit_code)
+                self.assertNotIn('EXAMPLE_SECRET', str(result))
+
+    def test_proxy_show_redacts_credentials_for_other_proxy_schemes(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'proxy'
+            path.write_text('Acquire::http::Proxy "socks5h://user:secret@127.0.0.1:9050";\n')
+            plugin = SimpleNamespace(CONF=str(path), get_proxy=lambda: '')
+            with patch.object(system, '_plugin', return_value=plugin):
+                result = self.registry.dispatch(['network', 'proxy', 'show'], self.context)
+            self.assertEqual(0, result.exit_code)
+            self.assertEqual('socks5h://127.0.0.1:9050', result.data['url'])
+            self.assertNotIn('secret', str(result))
+
     def test_strategy_rejects_unknown_existing_state(self):
         from unittest.mock import Mock
         plugin = Mock()

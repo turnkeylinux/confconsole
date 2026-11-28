@@ -52,10 +52,10 @@ def _install(args, ctx):
         value = getattr(args, 'manual_' + name + '_mb')
         if value is not None and value < 0:
             return Result('error', message='Partition sizes must not be negative.', exit_code=2)
-    action = 'Simulate installation' if args.dry_run else 'Install to disk'
-    warning = ' Force-wipe is enabled and existing disk data will be erased.' if args.force_wipe else ' Existing data may be lost.'
-    if not _confirm(args, ctx, f'{action} {args.disk}?{warning}'):
-        return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
+    if not args.dry_run:
+        warning = ' Force-wipe is enabled and existing disk data will be erased.' if args.force_wipe else ' Existing data may be lost.'
+        if not _confirm(args, ctx, f'Install to disk {args.disk}?{warning}'):
+            return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
     command = [executable, '--unattended', '--disk', args.disk, '--scheme', args.scheme]
     for option in ('squashfs',):
         value = getattr(args, option)
@@ -69,7 +69,8 @@ def _install(args, ctx):
         if value is not None:
             command.extend(['--manual-' + name.replace('_', '-') + '-mb', str(value)])
     try:
-        print('Installation started; progress appears below.', file=ctx.stderr, flush=True)
+        print('Installation simulation started; progress appears below.' if args.dry_run else
+              'Installation started; progress appears below.', file=ctx.stderr, flush=True)
         result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=ctx.stderr, stderr=ctx.stderr, check=False)
     except FileNotFoundError:
         return Result('unavailable', message='The scripted installer is unavailable.', exit_code=3)

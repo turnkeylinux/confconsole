@@ -94,14 +94,23 @@ def _plugin(relative):
 
 def _proxy_show(args, ctx):
     try:
-        proxy = _plugin('Proxy_Settings/apt.py').get_proxy()
+        plugin = _plugin('Proxy_Settings/apt.py')
+        target = Path(plugin.CONF)
+        matches = _proxy_matches(target.read_text()) if target.is_file() else []
+        proxy = matches[-1] if matches else plugin.get_proxy()
     except PermissionError:
         return Result('error', message='Administrator privileges required. Run sudo turnkey network proxy show.', exit_code=1)
+    except OSError:
+        return Result('error', message='Could not read APT proxy configuration.', exit_code=1)
     if not proxy:
         return Result('ok', data={'configured': False})
     try:
         value = urlsplit(proxy)
-        host = value.hostname or ''
+        if (len(proxy) > 4096 or re.search(r'[\x00-\x20"\\]', proxy)
+                or not value.scheme or not value.netloc or not value.hostname
+                or value.port == 0):
+            raise ValueError()
+        host = value.hostname
         if ':' in host:
             host = '[' + host + ']'
         port = ':' + str(value.port) if value.port else ''

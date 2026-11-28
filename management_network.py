@@ -22,12 +22,17 @@ def _configuration():
 
 def _names():
     config = _configuration()
-    default = config.default_nic
-    names = {p.name for p in INTERFACES.iterdir()
+    interfaces = list(INTERFACES.iterdir())
+    names = {p.name for p in interfaces
              if not p.name.startswith(('lo', 'tap', 'br', 'natbr', 'tun', 'vmnet', 'veth', 'wmaster'))}
-    if default and default.startswith('br') and (INTERFACES / default).exists():
-        names.add(default)
-        bridge_members = INTERFACES / default / 'brif'
+    bridges = {p.name for p in interfaces if p.name.startswith('br')}
+    selected = {config.default_nic} & bridges
+    if bridges:
+        from management_status import _network_snapshot
+        selected |= {_network_snapshot().get('interface')} & bridges
+    for bridge in selected:
+        names.add(bridge)
+        bridge_members = INTERFACES / bridge / 'brif'
         if bridge_members.is_dir():
             names.difference_update(p.name for p in bridge_members.iterdir())
     return sorted(names)
@@ -122,7 +127,7 @@ def _default(args, ctx):
     if name == config.default_nic:
         return Result('ok', message='Displayed interface already selected.')
     import ifutil
-    if name not in _names() or ifutil.get_ipconf(name)[0] is None:
+    if name not in _names() or not (ifutil.get_ipconf(name)[0] or ifutil.get_ipv6conf(name)[0]):
         return Result('error', message='Select a configured interface.', exit_code=2)
     if not _confirm(args, ctx, f'Changing displayed interface to {name}'):
         return Result('error', message='Change cancelled or requires --yes.', exit_code=2)

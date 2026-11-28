@@ -53,6 +53,20 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(self.call(*args, '--force-wipe', '--yes').status, 'ok')
                 self.assertIn('--force-wipe', run_mock.call_args.args[0])
 
+    def test_dry_run_needs_no_confirmation_even_with_force_wipe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cmdline = Path(directory) / 'cmdline'
+            cmdline.write_text('boot=live')
+            def run(command, **kwargs):
+                return subprocess.CompletedProcess(command, 0, stdout='{"unattended": 1}', stderr='')
+            with patch.object(installer, 'CMDLINE', cmdline), patch.object(installer.os, 'access', return_value=True), patch.object(installer.subprocess, 'run', side_effect=run) as runner:
+                result = self.call('--disk', '/dev/sda', '--scheme', 'guided', '--squashfs', '/image', '--force-wipe', '--dry-run')
+            self.assertEqual(result.status, 'ok')
+            self.assertIn('--dry-run', runner.call_args.args[0])
+            self.assertIn('--force-wipe', runner.call_args.args[0])
+            self.assertNotIn('erased', self.ctx.stderr.getvalue())
+            self.assertNotIn('Continue?', self.ctx.stderr.getvalue())
+
     def test_interactive_wipe_confirmation_mentions_erasure(self):
         with tempfile.TemporaryDirectory() as directory:
             cmdline = Path(directory) / 'cmdline'
