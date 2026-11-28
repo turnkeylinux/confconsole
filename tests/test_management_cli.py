@@ -152,6 +152,14 @@ sys.exit(turnkey.main(['--json', 'noisy']))
 
     def test_status_health_and_failures(self):
         import management_status as status
+        patchers = [patch.object(status, '_network_snapshot', return_value={'state': 'ok'}),
+                    patch.object(status, '_services', return_value={'state': 'ok'}),
+                    patch.object(status, '_local_hub', return_value={'state': 'ok'}),
+                    patch.object(status, '_security_contact', return_value={'state': 'unset'}),
+                    patch.object(status, '_app_name', return_value='Example')]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
         for daily, expected in [('success', 'ok'), ('failed', 'error'),
                                 ('running', 'pending'), ('unknown', 'unavailable')]:
             security = {'state': 'ok', 'output': json.dumps({'schema_version': 1, 'result': 'success', 'daily': {'result': daily}})}
