@@ -30,6 +30,19 @@ class NetworkCommandTests(unittest.TestCase):
     def run_command(self, *args):
         return self.registry.dispatch(['network', 'interface', *args], self.context)
 
+    def test_show_returns_partial_configuration_when_gateway_lookup_fails(self):
+        import netinfo
+        self.backend.get_ipconf = Mock(side_effect=[netinfo.NetInfoError('route failed'),
+                                                   ('192.0.2.3', '255.255.255.0', None, ['192.0.2.53'])])
+        self.backend.get_ipv6conf = Mock(return_value=('2001:db8::1', 64))
+        result = self.run_command('show', 'eth0')
+        self.assertEqual('ok', result.status)
+        self.assertEqual('192.0.2.3', result.data['address'])
+        self.assertEqual(['192.0.2.53'], result.data['dns'])
+        self.assertIsNone(result.data['gateway'])
+        self.assertFalse(result.data['gateway_available'])
+        self.backend.get_ipconf.assert_any_call('eth0', False)
+
     def test_dhcp_requires_explicit_confirmation(self):
         result = self.run_command('dhcp', 'eth0')
         self.assertNotEqual(0, result.exit_code)

@@ -2,6 +2,7 @@
 import ipaddress
 from pathlib import Path
 import re
+import subprocess
 
 from management_registry import Command, Result
 
@@ -81,10 +82,16 @@ def _show(args, ctx):
     if not _configuration().networking:
         return Result('unavailable', message='Network configuration is disabled on this server.', exit_code=3)
     name = _interface(args.interface)
-    addr, mask, gateway, dns = ifutil.get_ipconf(name, True)
+    import netinfo
+    gateway_available = True
+    try:
+        addr, mask, gateway, dns = ifutil.get_ipconf(name, True)
+    except (netinfo.NetInfoError, subprocess.CalledProcessError):
+        addr, mask, gateway, dns = ifutil.get_ipconf(name, False)
+        gateway_available = False
     ipv6, prefix = ifutil.get_ipv6conf(name)
     return Result('ok', data={'interface': name, 'address': addr, 'netmask': mask,
-                              'gateway': gateway, 'dns': dns, 'ipv6': ipv6,
+                              'gateway': gateway, 'gateway_available': gateway_available, 'dns': dns, 'ipv6': ipv6,
                               'ipv6_prefix': prefix, 'method': ifutil.get_ifmethod(name)})
 
 

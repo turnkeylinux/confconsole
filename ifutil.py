@@ -431,7 +431,7 @@ class NetworkInterfaces:
                 elif ifname:
                     self.conf[ifname].append(line)
 
-    def write(self, conf_file: str | None = None) -> None:
+    def validate_write(self, conf_file: str | None = None) -> None:
         if conf_file is None:
             conf_file = self.CONF_FILE
         if not self.unconfigured:
@@ -440,6 +440,10 @@ class NetworkInterfaces:
                 f"header not found: {self.HEADER_UNCONFIGURED}"
             )
 
+    def write(self, conf_file: str | None = None) -> None:
+        if conf_file is None:
+            conf_file = self.CONF_FILE
+        self.validate_write(conf_file)
         with open(conf_file, "w") as fob:
             fob.write(self.HEADER_UNCONFIGURED + "\n\n")
             for iface in self.conf.keys():
@@ -679,15 +683,17 @@ def ifdown(ifname: str, force: bool = False) -> str:
 
 
 def unconfigure_if(ifname: str, force: bool = False) -> str | None:
+    interfaces = NetworkInterfaces()
+    interfaces.read()
+    interfaces.validate_write()
+    backup_interfaces = interfaces.duplicate()
+    interfaces.set_manual(ifname)
+
     err = ifdown(ifname, force=force)
     if err and not force:
         log.error("unconfigure_if failed for %s", ifname)
         return err
     
-    interfaces = NetworkInterfaces()
-    interfaces.read()
-    backup_interfaces = interfaces.duplicate()
-    interfaces.set_manual(ifname)
     interfaces.write()
 
     try:
@@ -730,14 +736,14 @@ def set_static(
         # note that IPv6 addresses are valid as IPv4 nameservers
         nameservers = [_valid_ip(ns) for ns in nameservers]
 
-        ifdown(ifname, force=True)
-
         interfaces = NetworkInterfaces()
         interfaces.read()
+        interfaces.validate_write()
         backup_interfaces = interfaces.duplicate()
+        interfaces.set_static(ifname, addr, netmask, gw, nameservers)
 
+        ifdown(ifname, force=True)
         try:
-            interfaces.set_static(ifname, addr, netmask, gw, nameservers)
             interfaces.write()
             sleep(0.5)
         except Exception as e:
@@ -758,13 +764,14 @@ def set_static(
 
 def set_dhcp(ifname: str) -> str | None:
     try:
-        ifdown(ifname, True)
-
         interfaces = NetworkInterfaces()
         interfaces.read()
+        interfaces.validate_write()
         backup_interfaces = interfaces.duplicate()
+        interfaces.set_dhcp(ifname)
+
+        ifdown(ifname, True)
         try:
-            interfaces.set_dhcp(ifname)
             interfaces.write()
         except Exception as e:
             backup_interfaces.write()
