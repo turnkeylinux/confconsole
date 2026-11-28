@@ -922,6 +922,29 @@ class TurnkeyConsole:
         if defifname and _validip(defifname):
             return defifname
 
+        # Prefer the interface that carries the default route. Virtual
+        # interfaces such as docker0 can sort ahead of the outward interface.
+        for family in ("-4", "-6"):
+            try:
+                result = subprocess.run(
+                    ["ip", "-json", family, "route", "show", "default"],
+                    capture_output=True, text=True, check=True, timeout=2,
+                )
+                routes = json.loads(result.stdout)
+                if not isinstance(routes, list):
+                    continue
+                routes = [route for route in routes if isinstance(route, dict)]
+                routes.sort(key=lambda route: route.get("metric", 0)
+                            if isinstance(route.get("metric", 0), int) else 0)
+                for route in routes:
+                    if route.get("type") in ("unreachable", "blackhole", "prohibit", "throw"):
+                        continue
+                    ifname = route.get("dev")
+                    if isinstance(ifname, str) and ifname and _validip(ifname):
+                        return ifname
+            except (OSError, subprocess.SubprocessError, ValueError):
+                continue
+
         for ifname in cls._get_filtered_ifnames():
             if _validip(ifname):
                 return ifname
@@ -1171,8 +1194,11 @@ class TurnkeyConsole:
             default_button_label = "Quit"
             default_return_value = "quit"
 
-        # if no interfaces at all - display error and go to advanced
-        if len(self._get_filtered_ifnames()) == 0:
+        ifname = self._get_default_nic()
+
+        # A default-route bridge is usable even if it is filtered from the
+        # general interface list.
+        if not ifname and len(self._get_filtered_ifnames()) == 0:
             error = "No network adapters detected"
             log.error(error)
             if not self.advanced_enabled:
@@ -1182,7 +1208,6 @@ class TurnkeyConsole:
             return "advanced"
 
         # if interfaces but no default - display error and go to networking
-        ifname = self._get_default_nic()
         if not ifname:
             error = "Networking is not yet configured"
             log.error(error)
