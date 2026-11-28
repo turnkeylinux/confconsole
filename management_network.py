@@ -85,9 +85,9 @@ def _show(args, ctx):
     import netinfo
     gateway_available = True
     try:
-        addr, mask, gateway, dns = ifutil.get_ipconf(name, True)
+        addr, mask, gateway, dns = ifutil.get_ipconf(name, True, partial=True)
     except (netinfo.NetInfoError, subprocess.CalledProcessError):
-        addr, mask, gateway, dns = ifutil.get_ipconf(name, False)
+        addr, mask, gateway, dns = ifutil.get_ipconf(name, False, partial=True)
         gateway_available = False
     ipv6, prefix = ifutil.get_ipv6conf(name)
     return Result('ok', data={'interface': name, 'address': addr, 'netmask': mask,
@@ -134,7 +134,7 @@ def _default(args, ctx):
     if name == config.default_nic:
         return Result('ok', message='Displayed interface already selected.')
     import ifutil
-    if name not in _names() or not (ifutil.get_ipconf(name)[0] or ifutil.get_ipv6conf(name)[0]):
+    if name not in _names() or not (ifutil.get_ipconf(name, partial=True)[0] or ifutil.get_ipv6conf(name)[0]):
         return Result('error', message='Select a configured interface.', exit_code=2)
     if not _confirm(args, ctx, f'Changing displayed interface to {name}'):
         return Result('error', message='Change cancelled or requires --yes.', exit_code=2)

@@ -41,7 +41,16 @@ class NetworkCommandTests(unittest.TestCase):
         self.assertEqual(['192.0.2.53'], result.data['dns'])
         self.assertIsNone(result.data['gateway'])
         self.assertFalse(result.data['gateway_available'])
-        self.backend.get_ipconf.assert_any_call('eth0', False)
+        self.backend.get_ipconf.assert_any_call('eth0', False, partial=True)
+
+    def test_show_reports_unavailable_dns(self):
+        self.backend.get_ipconf = Mock(return_value=('192.0.2.3', '255.255.255.0', '192.0.2.1', None))
+        self.backend.get_ipv6conf = Mock(return_value=(None, None))
+        result = self.run_command('show', 'eth0')
+        self.assertEqual('ok', result.status)
+        self.assertIsNone(result.data['dns'])
+        self.assertEqual('192.0.2.1', result.data['gateway'])
+        self.backend.get_ipconf.assert_called_once_with('eth0', True, partial=True)
 
     def test_dhcp_requires_explicit_confirmation(self):
         result = self.run_command('dhcp', 'eth0')
@@ -118,6 +127,19 @@ class NetworkBridgeTests(unittest.TestCase):
                 self.assertEqual('ok', result.status)
                 config.set_default_nic.assert_called_once_with('br0')
                 self.assertEqual('error', registry.dispatch(['network', 'interface', 'default', 'br-unused', '--yes'], context).status)
+
+    def test_default_selection_accepts_address_when_dns_is_unavailable(self):
+        config = types.SimpleNamespace(networking=True, default_nic=None, set_default_nic=Mock())
+        backend = types.SimpleNamespace(get_ipconf=Mock(return_value=('192.0.2.1', None, None, None)))
+        context = Context(io.StringIO(), io.StringIO(), io.StringIO())
+        with patch.object(network, '_configuration', return_value=config), \
+             patch.object(network, '_interface', return_value='eth0'), \
+             patch.object(network, '_names', return_value=['eth0']), \
+             patch.dict('sys.modules', {'ifutil': backend}):
+            result = network._default(types.SimpleNamespace(interface='eth0', yes=True), context)
+        self.assertEqual('ok', result.status)
+        backend.get_ipconf.assert_called_once_with('eth0', partial=True)
+        config.set_default_nic.assert_called_once_with('eth0')
 
     def test_ipv6_only_bridge_can_be_selected_with_confirmation(self):
         from pathlib import Path

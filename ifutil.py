@@ -792,18 +792,26 @@ def set_dhcp(ifname: str) -> str | None:
 
 
 def get_ipconf(
-    ifname: str, error: bool = False
-) -> tuple[str | None, str | None, str | None, list[str]]:
+    ifname: str, error: bool = False, *, partial: bool = False
+) -> tuple[str | None, str | None, str | None, list[str] | None]:
+    def nameservers():
+        try:
+            return get_nameservers(ifname)
+        except OSError:
+            if not partial:
+                raise
+            return None
+
     net = InterfaceInfo(ifname)
     for _ in range(6):
         net = InterfaceInfo(ifname)
         if net.address is not None and net.netmask is not None:
             gateway = net.get_gateway(error)
-            return (net.address, net.netmask, gateway, get_nameservers(ifname))
+            return (net.address, net.netmask, gateway, nameservers())
         sleep(0.1)
 
     # no interfaces up
-    return (None, None, net.get_gateway(error), get_nameservers(ifname))
+    return (None, None, net.get_gateway(error), nameservers())
 
 
 def get_ipv6conf(ifname: str) -> tuple[str | None, str | None]:

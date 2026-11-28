@@ -55,7 +55,7 @@ class CommandJourneyTests(unittest.TestCase):
             config = root / 'confconsole.conf'
             config.write_text('# retain\ndefault_nic eth0\nnetworking true\n')
             backend = types.SimpleNamespace(
-                get_ipconf=lambda name, *args: ('192.0.2.8', '255.255.255.0', '192.0.2.1', ['2001:db8::1']),
+                get_ipconf=lambda name, *args, **kwargs: ('192.0.2.8', '255.255.255.0', '192.0.2.1', ['2001:db8::1']),
                 get_ipv6conf=lambda name: ('2001:db8::8', '64'),
                 get_ifmethod=lambda name: 'dhcp')
             with patch.object(network, 'INTERFACES', interfaces), patch.object(network, 'CONFIG', config), \
