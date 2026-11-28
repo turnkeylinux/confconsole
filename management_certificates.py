@@ -51,6 +51,8 @@ def _status(args, ctx):
         keys = ('available', 'configured_domains', 'domains', 'expires', 'managed',
                 'renewal_enabled', 'challenge', 'provider', 'dns_setup_needed', 'staging')
         return Result('ok', data={k: raw.get(k) for k in keys})
+    except PermissionError:
+        return Result('error', message='Administrator privileges required. Run sudo turnkey certificate status.', exit_code=1)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return Result('error', message='Certificate status could not be read.', exit_code=1)
 
@@ -266,9 +268,9 @@ def _interruptible(handler):
 def register(registry):
     registry.register(Command(('certificate', 'dns', 'fields'), 'Show DNS provider credential fields', _interruptible(_provider_fields), _provider_arg))
     registry.register(Command(('certificate', 'dns', 'providers'), 'List available DNS providers', _interruptible(_providers)))
-    registry.register(Command(('certificate', 'dns', 'install'), 'Install DNS validation tools', _interruptible(_install_dns), _yes))
+    registry.register(Command(('certificate', 'dns', 'install'), 'Install DNS validation tools', _interruptible(_install_dns), _yes, requires_root=True))
     registry.register(Command(('certificate', 'terms'), 'Show current certificate terms', _interruptible(_terms)))
     registry.register(Command(('certificate', 'status'), 'Show certificate status', _interruptible(_status)))
-    registry.register(Command(('certificate', 'issue'), 'Request a certificate', _interruptible(_issue), _issue_args))
+    registry.register(Command(('certificate', 'issue'), 'Request a certificate', _interruptible(_issue), _issue_args, requires_root=True))
     registry.register(Command(('certificate', 'renewal', 'show'), 'Show automatic renewal', _interruptible(_renewal_show)))
-    registry.register(Command(('certificate', 'renewal', 'set'), 'Change automatic renewal', _interruptible(_renewal_set), _renewal_args))
+    registry.register(Command(('certificate', 'renewal', 'set'), 'Change automatic renewal', _interruptible(_renewal_set), _renewal_args, requires_root=True))

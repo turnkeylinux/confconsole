@@ -372,12 +372,12 @@ def _rollback(args, ctx):
 
 
 def register(registry):
-    registry.register(Command(('backup', 'status'), 'Show backup status', _status))
-    registry.register(Command(('backup', 'setup'), 'Set up Hub backups', _setup))
-    registry.register(Command(('backup', 'create'), 'Create a backup', _create))
-    registry.register(Command(('backup', 'list'), 'List completed backups', _list))
-    registry.register(Command(('backup', 'passphrase', 'set'), 'Set or generate a backup passphrase', _passphrase, _passphrase_args))
+    registry.register(Command(('backup', 'status'), 'Show backup status', _status, requires_root=True))
+    registry.register(Command(('backup', 'setup'), 'Set up Hub backups', _setup, requires_root=True))
+    registry.register(Command(('backup', 'create'), 'Create a backup', _create, requires_root=True))
+    registry.register(Command(('backup', 'list'), 'List completed backups', _list, requires_root=True))
+    registry.register(Command(('backup', 'passphrase', 'set'), 'Set or generate a backup passphrase', _passphrase, _passphrase_args, requires_root=True))
     registry.register(Command(('backup', 'reports', 'show'), 'Show successful backup reporting', _reports_show))
-    registry.register(Command(('backup', 'reports', 'set'), 'Change successful backup reporting', _reports_set, _reports_args))
-    registry.register(Command(('backup', 'restore'), 'Restore a backup', _restore, _restore_args))
-    registry.register(Command(('backup', 'rollback'), 'Roll back the last restore', _rollback, _yes))
+    registry.register(Command(('backup', 'reports', 'set'), 'Change successful backup reporting', _reports_set, _reports_args, requires_root=True))
+    registry.register(Command(('backup', 'restore'), 'Restore a backup', _restore, _restore_args, requires_root=True))
+    registry.register(Command(('backup', 'rollback'), 'Roll back the last restore', _rollback, _yes, requires_root=True))

@@ -134,5 +134,5 @@ def register(registry):
     registry.register(Command(('network', 'interface', 'list'), 'List network interfaces', _list))
     registry.register(Command(('network', 'interface', 'show'), 'Show interface configuration', _show, _name))
     for method in ('dhcp', 'static', 'clear'):
-        registry.register(Command(('network', 'interface', method), 'Apply ' + method + ' configuration', _apply(method), _static if method == 'static' else _change))
-    registry.register(Command(('network', 'interface', 'default'), 'Choose displayed interface', _default, _change))
+        registry.register(Command(('network', 'interface', method), 'Apply ' + method + ' configuration', _apply(method), _static if method == 'static' else _change, requires_root=True))
+    registry.register(Command(('network', 'interface', 'default'), 'Choose displayed interface', _default, _change, requires_root=True))

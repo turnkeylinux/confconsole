@@ -18,6 +18,11 @@ provides input, output and error streams, interactive state and confirmation
 state. Commands must not execute shell syntax from user input. Registry paths
 must not collide with or prefix another command path.
 
+Set `requires_root=True` for commands that need administrator access. For
+argument-dependent access, pass a callable `requires_root(args)` that returns
+a boolean. The default is `False`. The registry checks this after parsing and
+before availability checks or the handler; help remains available to all users.
+
 `turnkey --json COMMAND` outputs a JSON object with `version` (currently 1),
 `status` (`ok`, `pending`, `unavailable` or `error`), `data`, `message` and
 `exit_code`. A nonzero process status indicates failure or an action requiring

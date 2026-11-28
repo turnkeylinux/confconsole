@@ -219,11 +219,11 @@ def _interruptible(handler):
 
 
 def register(registry):
-    registry.register(Command(('hub', 'connect'), 'Start or resume a Hub connection', _interruptible(_start)))
-    registry.register(Command(('hub', 'reconnect'), 'Start a new Hub connection', _interruptible(_reconnect), _yes))
-    registry.register(Command(('hub', 'pending'), 'Show the pending connection request', _interruptible(_pending)))
-    registry.register(Command(('hub', 'poll'), 'Check approval; read the connection code from standard input', _interruptible(_poll)))
-    registry.register(Command(('hub', 'status'), 'Show Hub connection and service state', _interruptible(_status), _refresh_arg))
-    registry.register(Command(('hub', 'email', 'use-hub'), 'Select Hub email delivery', _interruptible(_use_hub)))
-    registry.register(Command(('hub', 'email', 'test'), 'Send a test email', _interruptible(_test), _recipient_arg))
-    registry.register(Command(('hub', 'dns', 'status'), 'Show Hub DNS status', _interruptible(_dns)))
+    registry.register(Command(('hub', 'connect'), 'Start or resume a Hub connection', _interruptible(_start), requires_root=True))
+    registry.register(Command(('hub', 'reconnect'), 'Start a new Hub connection', _interruptible(_reconnect), _yes, requires_root=True))
+    registry.register(Command(('hub', 'pending'), 'Show the pending connection request', _interruptible(_pending), requires_root=True))
+    registry.register(Command(('hub', 'poll'), 'Check approval; read the connection code from standard input', _interruptible(_poll), requires_root=True))
+    registry.register(Command(('hub', 'status'), 'Show Hub connection and service state', _interruptible(_status), _refresh_arg, requires_root=True))
+    registry.register(Command(('hub', 'email', 'use-hub'), 'Select Hub email delivery', _interruptible(_use_hub), requires_root=True))
+    registry.register(Command(('hub', 'email', 'test'), 'Send a test email', _interruptible(_test), _recipient_arg, requires_root=True))
+    registry.register(Command(('hub', 'dns', 'status'), 'Show Hub DNS status', _interruptible(_dns), requires_root=True))

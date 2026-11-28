@@ -32,6 +32,7 @@ class Command:
     handler: object
     configure: object = lambda parser: None
     available: object = lambda: True
+    requires_root: object = False
 
 
 class ParseError(Exception):
@@ -102,6 +103,11 @@ class Registry:
             parser = Parser(prog='turnkey ' + ' '.join(match.path), add_help=False)
             match.configure(parser)
             args = parser.parse_args(argv[len(match.path):])
+            root_required = (match.requires_root(args) if callable(match.requires_root)
+                             else match.requires_root)
+            if root_required and os.geteuid() != 0:
+                return Result('error', message='Administrator privileges required. Run sudo turnkey '
+                              + ' '.join(match.path) + ' with the same options.', exit_code=1)
             availability = match.available()
             if availability is not True:
                 return Result('unavailable', message=str(availability or 'Command unavailable'), exit_code=3)

@@ -81,4 +81,4 @@ def _install(args, ctx):
 
 
 def register(registry):
-    registry.register(Command(('system', 'install'), 'Install this server from live media', _install, _args))
+    registry.register(Command(('system', 'install'), 'Install this server from live media', _install, _args, requires_root=True))

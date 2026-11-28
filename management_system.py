@@ -83,7 +83,10 @@ def _plugin(relative):
 
 
 def _proxy_show(args, ctx):
-    proxy = _plugin('Proxy_Settings/apt.py').get_proxy()
+    try:
+        proxy = _plugin('Proxy_Settings/apt.py').get_proxy()
+    except PermissionError:
+        return Result('error', message='Administrator privileges required. Run sudo turnkey network proxy show.', exit_code=1)
     if not proxy:
         return Result('ok', data={'configured': False})
     try:
@@ -444,24 +447,24 @@ def _hostname_set(args, ctx):
     return Result('ok', message='Hostname updated.')
 
 def register(registry):
-    registry.register(Command(('updates', 'install'), 'Install security updates', _run(['/usr/sbin/turnkey-install-security-updates'], 'Install security updates now?'), _yes))
-    registry.register(Command(('system', 'reboot'), 'Reboot this server', _run(['shutdown', '-r', 'now'], 'Reboot this server?'), _yes))
-    registry.register(Command(('system', 'shutdown'), 'Shut down this server', _run(['shutdown', '-h', 'now'], 'Shut down this server?'), _yes))
+    registry.register(Command(('updates', 'install'), 'Install security updates', _run(['/usr/sbin/turnkey-install-security-updates'], 'Install security updates now?'), _yes, requires_root=True))
+    registry.register(Command(('system', 'reboot'), 'Reboot this server', _run(['shutdown', '-r', 'now'], 'Reboot this server?'), _yes, requires_root=True))
+    registry.register(Command(('system', 'shutdown'), 'Shut down this server', _run(['shutdown', '-h', 'now'], 'Shut down this server?'), _yes, requires_root=True))
     registry.register(Command(('console', 'autostart', 'show'), 'Show Confconsole autostart', _auto_show))
     registry.register(Command(('console', 'autostart', 'set'), 'Set Confconsole autostart', _auto_set, _auto_args))
 
     registry.register(Command(('network', 'proxy', 'show'), 'Show APT proxy', _proxy_show))
-    registry.register(Command(('network', 'proxy', 'set'), 'Read an APT proxy URL from standard input', _proxy_set))
-    registry.register(Command(('network', 'proxy', 'clear'), 'Disable APT proxy', _proxy_clear, _yes))
+    registry.register(Command(('network', 'proxy', 'set'), 'Read an APT proxy URL from standard input', _proxy_set, requires_root=True))
+    registry.register(Command(('network', 'proxy', 'clear'), 'Disable APT proxy', _proxy_clear, _yes, requires_root=True))
     registry.register(Command(('updates', 'strategy', 'show'), 'Show automatic update strategy', _strategy_show))
-    registry.register(Command(('updates', 'strategy', 'set'), 'Set automatic update strategy', _strategy_set, _strategy_args))
+    registry.register(Command(('updates', 'strategy', 'set'), 'Set automatic update strategy', _strategy_set, _strategy_args, requires_root=True))
     registry.register(Command(('system', 'locale', 'show'), 'Show system locale', _locale_show))
-    registry.register(Command(('system', 'locale', 'set'), 'Set system locale', _locale_set, _locale_args))
+    registry.register(Command(('system', 'locale', 'set'), 'Set system locale', _locale_set, _locale_args, requires_root=True))
     registry.register(Command(('system', 'timezone', 'show'), 'Show system time zone', _timezone_show))
-    registry.register(Command(('system', 'timezone', 'set'), 'Set system time zone', _timezone_set, _timezone_args))
+    registry.register(Command(('system', 'timezone', 'set'), 'Set system time zone', _timezone_set, _timezone_args, requires_root=True))
     registry.register(Command(('system', 'mail-forwarding', 'show'), 'Show system mail forwarding', _mail_show))
-    registry.register(Command(('system', 'mail-forwarding', 'set'), 'Set system mail forwarding', _mail_set, _mail_args))
+    registry.register(Command(('system', 'mail-forwarding', 'set'), 'Set system mail forwarding', _mail_set, _mail_args, requires_root=True))
     registry.register(Command(('system', 'keyboard', 'show'), 'Show keyboard configuration', _keyboard_show))
-    registry.register(Command(('system', 'keyboard', 'set'), 'Set keyboard layout', _keyboard_set, _keyboard_args))
+    registry.register(Command(('system', 'keyboard', 'set'), 'Set keyboard layout', _keyboard_set, _keyboard_args, requires_root=True))
     registry.register(Command(('system', 'hostname', 'show'), 'Show current hostname', _hostname_show))
-    registry.register(Command(('system', 'hostname', 'set'), 'Set hostname', _hostname_set, _hostname_args))
+    registry.register(Command(('system', 'hostname', 'set'), 'Set hostname', _hostname_set, _hostname_args, requires_root=True))

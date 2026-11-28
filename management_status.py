@@ -2,6 +2,7 @@
 import fcntl
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 from string import Template
@@ -192,6 +193,8 @@ def _dns_hostname(device_id):
 
 def _local_hub():
     """Return whitelisted local state only; no refresh, recovery or raw secrets."""
+    if os.geteuid() != 0:
+        return {'state': 'unavailable', 'message': 'Administrator privileges required. Run sudo turnkey status.'}
     try:
         result = subprocess.run([HUB_HELPER, 'status', '--local', '--read-only', '--json'],
                                 capture_output=True, text=True, timeout=5, check=False)
@@ -236,7 +239,9 @@ def status(args, context):
     data = {'hostname': hostname, 'app_name': appname, 'network': network,
             'services': _services(appname, hostname, network),
             'hub': _local_hub(), 'security_contact': _security_contact(),
-            'backup': _probe(['/usr/bin/tklbam-status', '--short'], pending_codes=(10, 11)),
+            'backup': (_probe(['/usr/bin/tklbam-status', '--short'], pending_codes=(10, 11))
+                       if os.geteuid() == 0 else
+                       {'state': 'unavailable', 'message': 'Administrator privileges required. Run sudo turnkey status.'}),
             'security_updates': _probe(['/usr/sbin/turnkey-security-updates-status', '--json'])}
     probe = data['security_updates']
     if probe['state'] == 'ok':
