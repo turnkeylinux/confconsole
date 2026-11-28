@@ -197,6 +197,42 @@ class StatusTests(unittest.TestCase):
             self.assertTrue(result.data['hub']['email']['needs_attention'])
             self.assertTrue(result.data['hub']['dns']['needs_attention'])
 
+    def test_hub_connecting_is_pending_and_malformed_status_not_echoed(self):
+        self.hub = {'connection_status': 'disconnected', 'status': 'connecting'}
+        result = self.snapshot()
+        self.assertEqual((result.status, result.exit_code), ('pending', 2))
+        self.assertEqual(result.data['hub']['state'], 'pending')
+        self.assertEqual(result.data['hub']['connection'], 'disconnected')
+        self.assertEqual(result.data['hub']['phase'], 'connecting')
+        for bad in ({'secret': 'hidden'}, 'hidden', [], 3):
+            with self.subTest(bad=bad):
+                self.hub['status'] = bad
+                result = self.snapshot()
+                self.assertEqual(result.data['hub']['state'], 'unavailable')
+                self.assertEqual((result.status, result.exit_code), ('unavailable', 3))
+                self.assertNotIn('hidden', json.dumps(result.data['hub']))
+
+    def test_hub_connecting_is_visible_in_both_cli_modes(self):
+        import turnkey
+        self.hub = {'connection_status': 'disconnected', 'status': 'connecting'}
+        (self.root / 'confconsole.conf').write_text('default_nic eth0\n')
+        for interactive, structured in ((False, False), (False, True), (True, True)):
+            with self.subTest(interactive=interactive, structured=structured):
+                out = io.StringIO()
+                stdin = io.StringIO()
+                stdin.isatty = lambda: interactive
+                with patch.object(status.subprocess, 'run', side_effect=self.run_command), \
+                     patch.object(status, '_probe', side_effect=[{'state': 'ok'},
+                        {'state': 'ok', 'output': json.dumps({'schema_version': 1, 'result': 'success', 'daily': {'result': 'success'}})}]), \
+                     patch.object(turnkey, 'load_extensions'), patch('sys.stdout', out), \
+                     patch('sys.stdin', stdin), patch('sys.stderr', io.StringIO()), \
+                     patch('builtins.input', side_effect=['--json status', 'exit']):
+                    rc = turnkey.main([] if interactive else (['--json', 'status'] if structured else ['status']))
+                self.assertEqual(rc, 0 if interactive else 2)
+                self.assertIn('connecting', out.getvalue())
+                if structured:
+                    self.assertEqual(json.loads(out.getvalue())['status'], 'pending')
+
     def test_failure_and_redaction_both_output_modes(self):
         import turnkey
         self.hub = {'connection_status': 'unknown'}

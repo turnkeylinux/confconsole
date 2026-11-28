@@ -200,6 +200,11 @@ def _local_hub():
         raw = json.loads(result.stdout)
         if not isinstance(raw, dict) or raw.get('connection_status') not in ('linked', 'disconnected'):
             raise ValueError('invalid status')
+        reported = raw.get('status')
+        valid_statuses = ('ready', 'pending', 'linked', 'connecting', 'disconnected', 'error', 'unavailable')
+        if reported is not None and (not isinstance(reported, str) or reported not in valid_statuses):
+            raise ValueError('invalid status')
+        connecting = raw['connection_status'] == 'disconnected' and reported == 'connecting'
         services = raw.get('services') if isinstance(raw.get('services'), dict) else {}
         mail = services.get('mail') if isinstance(services.get('mail'), dict) else {}
         dns = services.get('dns') if isinstance(services.get('dns'), dict) else {}
@@ -207,11 +212,12 @@ def _local_hub():
         def enum(value, values):
             return value if isinstance(value, str) and value in values else None
         device = raw.get('device_id') or services.get('device_id')
-        return {'state': 'ok', 'source': 'local', 'connection': raw['connection_status'],
+        return {'state': 'pending' if connecting else 'ok', 'source': 'local',
+                'connection': raw['connection_status'], 'phase': 'connecting' if connecting else None,
                 'setup_pending': raw.get('setup_pending') is True,
                 'email': {'preference': enum(raw.get('mail_preference'), ('hub', 'manual')),
                           'mode': enum(raw.get('mode'), ('hub', 'custom', 'none')),
-                          'status': enum(raw.get('status'), ('ready', 'pending', 'error', 'unavailable')),
+                          'status': enum(raw.get('status'), ('ready', 'pending', 'connecting', 'error', 'unavailable')),
                           'enabled': mail.get('enabled') if type(mail.get('enabled')) is bool else None,
                           'service_status': enum(mail.get('status'), ('active', 'pending_verification', 'secret_required', 'revoked', 'unavailable', 'error')),
                           'needs_attention': bool(mail.get('error')) or mail.get('status') in ('revoked', 'unavailable', 'error')},
