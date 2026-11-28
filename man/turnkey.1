@@ -1,0 +1,255 @@
+.TH TURNKEY 1 "November 2026" "TurnKey Linux" "User Commands"
+.SH NAME
+turnkey \- manage a TurnKey server
+.SH SYNOPSIS
+.B turnkey
+.RI [ \-\-json ]
+.RI [ command " " arguments ]
+.br
+.B turnkey connect
+.br
+.B turnkey reconfigure
+.SH DESCRIPTION
+.B turnkey
+inspects and manages the local server. With no command on a terminal, it opens
+the management console. Enter a command at the prompt, use Tab to complete
+command names, and enter
+.B exit
+or
+.B quit
+to leave. The same command paths and arguments work in the console and in
+one-shot use. Configuration and system changes generally require root.
+.PP
+The existing
+.B connect
+and
+.B reconfigure
+shortcuts open their established interactive setup flows. The inithooks package
+provides the
+.I /usr/sbin/turnkey
+entry point; the management commands described here are provided by
+Confconsole. Use
+.B hub connect
+for the command-based Hub connection flow.
+.SH DISCOVERING COMMANDS
+Run
+.B turnkey \-\-help
+or enter
+.B help
+in the console to list commands. Use
+.B turnkey help network interface
+or enter
+.B network interface help
+in the console to list a group. For a command's arguments and options, use
+.BR "turnkey network interface show \-\-help" .
+.SH OPTIONS
+.TP
+.B \-\-json
+Output a versioned JSON result. Place this option before the command, for
+example
+.BR "turnkey \-\-json status" .
+The object contains
+.BR version ,
+.BR status ,
+.BR data ,
+.BR message ,
+and
+.BR exit_code .
+Status is
+.BR ok ,
+.BR pending ,
+.BR unavailable ,
+or
+.BR error .
+Progress and diagnostics go to standard error. In the console, put
+.B \-\-json
+before a command for one structured result, or start with
+.B turnkey \-\-json
+for structured results throughout the session.
+.TP
+.B \-\-help
+List commands or show help for the preceding group or command.
+.SH COMMAND REFERENCE
+The paths below follow
+.BR turnkey .
+Use command help for all options and availability on your server. App
+extensions can add commands.
+.SS Status
+.TP
+.B status
+Show server status, including security updates.
+.SS Network
+.TP
+.B network interface list
+List available interfaces.
+.TP
+.BI "network interface show " INTERFACE
+Show an interface's configuration.
+.TP
+.BI "network interface dhcp|clear|default " INTERFACE
+Configure DHCP, clear configuration, or choose the displayed interface.
+.TP
+.BI "network interface static " INTERFACE " \-\-address ADDRESS \-\-netmask NETMASK"
+Configure a static address; command help lists gateway and DNS options.
+.TP
+.B network proxy show|set|clear
+Inspect, set or clear the APT proxy. The set command reads the proxy URL from
+standard input.
+.PP
+Network changes can interrupt remote access; arrange another way to reach the
+server before applying them.
+.SS System and updates
+.TP
+.B system hostname|locale|timezone|keyboard show
+Show the selected setting. Replace
+.B show
+with
+.B set
+and a value to change it; use command help for additional options.
+.TP
+.B system mail-forwarding show
+Show system mail forwarding. Use
+.B system mail-forwarding set enable|disable
+to change it.
+.TP
+.B system reboot|shutdown
+Reboot or shut down the server.
+.TP
+.B system install
+Install from supported live media. Supply
+.BR \-\-disk ,
+.BR \-\-scheme ,
+and
+.BR \-\-squashfs ;
+see command help for layout options and
+.BR \-\-dry-run .
+Installation can destroy data on the selected disk.
+.TP
+.B updates install
+Install security updates.
+.TP
+.B updates strategy show
+Show the automatic security update strategy. Use
+.B updates strategy set default|alternate
+to change it.
+.TP
+.B console autostart show
+Show Confconsole autostart for the current user. Use
+.B console autostart set enable|disable
+to change it.
+.SS Hub
+.TP
+.B hub connect|pending|poll|reconnect
+Start, inspect, poll or restart a Hub connection. Run
+.BR "hub connect" ,
+open the returned URL and approve the connection, then return and run
+.BR "hub poll" .
+In the console, polling prompts for the connection code; in one-shot use,
+supply it on standard input.
+.TP
+.B hub status
+Show the local connection and service status. Add
+.B \-\-refresh
+to retrieve current status from the Hub.
+.TP
+.B hub email use-hub
+Select Hub app email delivery.
+.TP
+.BI "hub email test " RECIPIENT
+Send a test email.
+.TP
+.B hub dns status
+Show Hub DNS status.
+.SS Certificates
+.TP
+.B certificate status|terms
+Show certificate status or the current terms URL. Review the current terms
+before requesting a certificate.
+.TP
+.BI "certificate issue " DOMAIN " \-\-challenge http-01|dns-01 \-\-terms-url URL \-\-accept-terms"
+Request a certificate. HTTP validation requires the domain to resolve to this
+server and the challenge to be reachable. For DNS validation, select a provider
+with
+.BR \-\-provider ;
+see command help for credentials and other options.
+.TP
+.B certificate dns providers
+List DNS validation providers. Use
+.BI "certificate dns fields " PROVIDER
+to inspect packaged example fields and
+.B certificate dns install
+to install missing DNS tools.
+.TP
+.B certificate renewal show
+Show automatic renewal. Use
+.B certificate renewal set enable|disable
+to change it.
+.SS Backups
+Connect to the Hub before setting up backups.
+.TP
+.B backup setup|status|list|create
+Set up Hub backups, inspect status, list completed backups or create a backup.
+If setup returns a URL, complete the requested step there and retry.
+.TP
+.B backup passphrase set
+Set a passphrase from standard input, or generate one with
+.B \-\-generate \-\-output-file
+.IR PATH .
+Save the passphrase securely for restoration.
+.TP
+.B backup reports show
+Show successful backup reporting. Use
+.B backup reports set enable|disable
+to change it.
+.TP
+.BI "backup restore " BACKUP_ID
+Restore a completed backup. Add
+.B \-\-passphrase-stdin
+and provide the passphrase on standard input for a protected backup.
+.TP
+.B backup rollback
+Roll back the last supported restore. Restore can replace files, packages and
+databases; rollback can replace changes made after the restore.
+.SH CONFIRMATION AND SECRETS
+Commands that require confirmation prompt in the console. For one-shot use,
+pass
+.B \-\-yes
+when offered and when you intend to perform the described action. Read the
+command help for its effect and required inputs.
+.PP
+Supply secrets through the input method documented by the command. For
+example,
+.B backup passphrase set
+reads standard input and prompts with terminal echo disabled when interactive.
+Certificate DNS credentials can be supplied on standard input with
+.BR \-\-credentials-stdin ;
+in the console, enter a single-line JSON mapping at the hidden prompt. Protect
+credential input sources and generated passphrase files.
+.SH EXAMPLES
+.nf
+sudo turnkey
+sudo turnkey status
+sudo turnkey help network interface
+sudo turnkey network interface show eth0
+sudo turnkey \-\-json status
+sudo turnkey hub connect
+sudo turnkey backup list
+.fi
+.SH EXIT STATUS
+For one-shot commands, success exits 0. Pending, unavailable, invalid input
+and failed actions return a nonzero status. Check both the JSON status and
+process exit status when scripting. Each console result includes its own
+.B exit_code
+in JSON; leaving the console returns 0.
+.SH EXTENSIONS
+Trusted local Python modules in
+.I /usr/lib/confconsole/management-extensions/
+can register additional commands. Extensions run with the invoking user's
+permissions. The directory, its parents and modules must be root-owned and
+not group or world writable; symlinks are rejected. See the packaged
+.I management-command-api.md
+for the registration interface and extension requirements.
+.SH FILES
+.TP
+.I /usr/share/doc/confconsole/
+Detailed management workflows and the management command API.
