@@ -1,8 +1,8 @@
 # Management command inventory
 
-This is the implementation and acceptance matrix for the proposed management
-CLI. Command names below are proposed command paths, not installed commands.
-Each row is open until its implementation and evidence are recorded. An action
+This is the implementation and acceptance matrix for the management CLI.
+The command paths below are registered in the current source tree. Each row
+remains open until installed-system acceptance evidence is recorded. An action
 is complete only after the same handler succeeds through a one-shot invocation
 and the line-oriented console in each supported context. The command must
 report unsupported contexts and failures accurately. The inventory is based on
@@ -13,9 +13,11 @@ inithooks source at `a394ed1c82fd4ea349840469bf2be061c8a20b42`.
 
 The source paths are relative to the Confconsole source unless prefixed
 `inithooks/` or `installer/`. The **Inputs and operation** column names the
-current operation and its side effects; a proposed command may need a shared
-operation extracted from an interactive flow. **Acceptance** lists the extra
-cases needed alongside the common checks below. Group numbers refer to the
+current operation and its side effects; some command handlers use shared
+operations extracted from an interactive flow. **Acceptance** lists the extra
+cases needed alongside the common checks below. The source-test index after the
+matrix identifies relevant tests and gaps; a listed test covers only the named
+behavior, not every case in its row. Group numbers refer to the
 management CLI wish, not to current menu positions.
 
 For every row, record the date, environment, exact candidate package versions,
@@ -34,11 +36,11 @@ change; **S** means verify protected input and no secret in argv, output or
 logs; **E** means exercise external approval or service unavailability and a
 resume or retry; **I** means interruption and retry; **N** means networking
 change can disconnect the caller. `P` is the ordinary positive case; every row
-also has the common negative cases above. Evidence is pending for every row.
+also has the common negative cases above. Installed-system acceptance evidence is pending for every row.
 
 ### Core and main screen
 
-| Action | Source | Availability | Inputs and operation | Proposed command | Acceptance |
+| Action | Source | Availability | Inputs and operation | Command | Acceptance |
 | --- | --- | --- | --- | --- | --- |
 | Display server and service status | `confconsole.py:1166` | Main screen; interface and helper availability affect displayed fields | Local app name, hostname, addresses, service URLs, Hub and DNS state, security contact, update and backup status; reads `services.txt`, netinfo, helpers and files | `status` | Group 2: P; missing interface/helper, failed status and pending Hub/backup; do not present stale data as current |
 | Set up backups from main screen | `confconsole.py:1405` | Connected Hub; backup status 11, or user is prompted to link | `tklbam-init` sets up backup authorization; Hub setup may need browser action | `backup setup` | Group 5: P, E, I; missing TKLBAM, Hub disabled/setup/migration, link incomplete |
@@ -52,16 +54,16 @@ also has the common negative cases above. Evidence is pending for every row.
 | Select main-screen adapter | `confconsole.py:1028,2135`, `conf.py` | Multiple adapters and a configured nondefault adapter | Interface name; `Conf.set_default_nic` edits `confconsole.conf`; changes displayed adapter, not routing | `network interface default` | Group 3: P; invalid/unconfigured interface and config-write failure |
 | Reboot | `confconsole.py:2151` | Root with shutdown command | `shutdown -r now`; changes availability of whole server | `system reboot` | Group 3: P, C; cancellation and failed execution |
 | Shut down | `confconsole.py:2151` | Root with shutdown command | `shutdown -h now`; stops server | `system shutdown` | Group 3: P, C; cancellation and failed execution |
-| Install to disk | `confconsole.py:815,2139`, `installer/README.md` | `/usr/bin/di-live` exists and kernel command line contains `boot=live`; installer dependencies and suitable disk required | Current menu executes interactive `di-live`; scripted `tkl-installer` accepts `--disk`, `--scheme`, `--squashfs`, `--unattended` and explicit confirmation, plus optional partition settings/config | `system install` | Group 5: P, C, I; installed system unavailable, invalid/live disk, missing squashfs and tools, failed install; actual live boot and disposable disk required |
+| Install to disk | `confconsole.py:815,2139`, `installer/README.md` | Kernel command line contains `boot=live`; compatible scripted `/usr/bin/tkl-installer`, installer dependencies and suitable disk required | The current source menu checks for `di-live`; the management command accepts `--disk`, `--scheme`, `--squashfs`, explicit confirmation and optional partition settings, then invokes a capability-checked `tkl-installer` with `--unattended` | `system install` | Group 5: P, C, I; installed system unavailable, invalid/live disk, missing squashfs and tools, failed install; actual live boot and disposable disk required |
 
 ### Backups
 
-| Action | Source | Availability | Inputs and operation | Proposed command | Acceptance |
+| Action | Source | Availability | Inputs and operation | Command | Acceptance |
 | --- | --- | --- | --- | --- | --- |
 | Show backup state | `confconsole.py:1578,1801` | `tklbam-status`, Hub state available | `tklbam-status --short`: 11 setup, 10 first backup, 0 status; other or timeout unavailable | `backup status` | Group 5: P, E; each code, timeout, missing executable |
 | Set up backups | `confconsole.py:1405,1801` | Hub linked; setup offered for status 11 | `tklbam-init` provisions backup credentials; may require Hub account, migration or authorization | `backup setup` | Group 5: P, E, I; denied/unavailable Hub and retry |
 | Create backup | `confconsole.py:1461,1514,1801` | Initialized TKLBAM | `tklbam-backup` creates backup; progress output and final exit code | `backup create` | Group 5: P, I; plan limit 12, interruption, failure and retry |
-| Set or generate backup passphrase | `confconsole.py:1591,1801` | Initialized TKLBAM and Hub connection | User passphrase is confirmed, or generated and delivered once to an explicitly selected protected file or file descriptor; `tklbam-passphrase` receives it via stdin; trailing whitespace rejected | `backup passphrase set` | Group 5: P, S; in both modes check confirmation mismatch, generated value delivered only to explicitly selected protected file or descriptor, permissions and existing-file handling, destination and backend failures; no secret on ordinary stdout or in logs |
+| Set or generate backup passphrase | `confconsole.py:1591,1801` | Initialized TKLBAM and Hub connection | User passphrase is confirmed, or generated and delivered once to an explicitly selected protected file or file descriptor; `tklbam-passphrase` receives it via stdin; leading and trailing whitespace rejected | `backup passphrase set` | Group 5: P, S; in both modes check confirmation mismatch, generated value delivered only to explicitly selected protected file or descriptor, permissions and existing-file handling, destination and backend failures; no secret on ordinary stdout or in logs |
 | Enable or disable successful backup reports | `confconsole.py:1801` | Backup menu; reporting requires system mail forwarding | Enable creates `/etc/tklbam/email-success`; disable removes it | `backup reports set` | Group 5: P; existing state, filesystem failure, report delivery prerequisite |
 | List selectable backups | `confconsole.py:1707` | Linked Hub and `tklbam-list` | `tklbam-list` supplies ID, protected flag, timestamps, size and label; menu excludes incomplete/zero-sized records | `backup list` | Group 5: P, E; empty, malformed, zero-sized and failed listing |
 | Restore a backup | `confconsole.py:1635,1689,1707` | Linked Hub and completed selected backup | ID and optional passphrase; `tklbam-restore --noninteractive ID` replaces files, packages and databases; legacy terminal uses PTY; exit 11 wrong passphrase, 10 version mismatch | `backup restore` | Group 5: P, C, S, I; wrong passphrase, version mismatch, failure, rollback availability |
@@ -77,7 +79,7 @@ not separate menu actions. `example.py` is a non-executable example. Individual
 images may add plugins; image-specific integrations are separate from the core
 commands, but their representative prototypes test the extension contract.
 
-| Action | Source | Availability | Inputs and operation | Proposed command | Acceptance |
+| Action | Source | Availability | Inputs and operation | Command | Acceptance |
 | --- | --- | --- | --- | --- | --- |
 | Link or reconnect Hub | `confconsole.py:1371`, `plugins.d/Hub_services/hub_services.py` | inithooks Hub helper and network; disconnected main screen offers connect; linked menu offers reconnect | Calls interactive `hubservices.py --relink`; pairing requires browser approval. The current helper is interactive; derive a reusable noninteractive pairing seam | `hub connect` / `hub reconnect` | Group 4: P, E, I; pending, denied, expired, disconnected, retries and missing helper |
 | Refresh Hub connection and service status | `plugins.d/Hub_services/hub_services.py:76` | Hub helper; linked menu offers refresh | `turnkey-hub status --json`; remote refresh may update local state; reports mail and backup status | `hub status --refresh` | Group 4: P, E; local versus remote, unavailable, revoked, suspended, expired and malformed helper response |
@@ -132,13 +134,87 @@ game installer's no-op when `GAME` is unset. Extensions must not be loaded
 from an untrusted writable path by privileged invocations. Prototype fixtures
 are not installed as app integrations.
 
+## Source-test index
+
+These references identify source-level evidence for each inventory row. Tests
+use fixtures or mocked backends unless stated otherwise. They do not establish
+real server effects, external approvals, or that every acceptance case above has
+passed. A targeted-evidence gap remains open until a check exercises that action.
+
+| Action | Command | Relevant source tests or gap |
+| --- | --- | --- |
+| Display server and service status | `status` | `test_management_status.py`: local snapshot, failures, redaction and both modes |
+| Set up backups from main screen | `backup setup` | `test_management_backup.py`: Hub requirement and pending setup |
+| Create first backup from main screen | `backup create` | `test_management_backup.py`: create plan-limit failure |
+| Refresh backup authorization guidance | `hub status --refresh` | `test_management_hub.py`: refresh snapshot |
+| Install security updates | `updates install` | `test_management_system.py`: failed update |
+| Interface list and configuration | `network interface list` / `network interface show` | `test_management_network.py`: bridge filter and disabled networking; list/show execution still needs targeted evidence |
+| Set interface to DHCP | `network interface dhcp` | `test_management_network.py`: confirmation and failed-apply retry |
+| Set static IPv4 and DNS | `network interface static` | `test_management_network.py`: validation and failed apply |
+| Remove interface configuration | `network interface clear` | `test_management_network.py`: clear backend and console confirmation |
+| Select main-screen adapter | `network interface default` | No focused command test identified |
+| Reboot | `system reboot` | `test_management_system.py`: power confirmation pattern covers shutdown; reboot needs targeted evidence |
+| Shut down | `system shutdown` | `test_management_system.py`: confirmation and successful backend dispatch |
+| Install to disk | `system install` | `test_management_installer.py`: capability, confirmation and argument fixtures; installer `tests/test_unattended.py`, `tests/test_manual_layout.py`, `tests/test_lvm_safety.py` |
+| Show backup state | `backup status` | `test_management_backup.py`: status exit codes and both modes |
+| Set up backups | `backup setup` | `test_management_backup.py`: Hub requirement, setup URLs and pending/error cases |
+| Create backup | `backup create` | `test_management_backup.py`: plan-limit failure and backend progress filtering |
+| Set or generate backup passphrase | `backup passphrase set` | `test_management_backup.py`: destination safety, delivery order, TTY and subprocess stdin |
+| Enable or disable successful backup reports | `backup reports set` | `test_management_backup.py`: enable and disable |
+| List selectable backups | `backup list` | `test_management_backup.py`: incomplete entry filtering |
+| Restore a backup | `backup restore` | `test_management_backup.py`: confirmation, stdin and exit codes |
+| Roll back the last restore | `backup rollback` | `test_management_backup.py`: confirmation and backend failure |
+| Link or reconnect Hub | `hub connect` / `hub reconnect` | `test_management_hub.py`: start/resume, poll, reconnect and pending; pending in both modes |
+| Refresh Hub connection and service status | `hub status --refresh` | `test_management_hub.py`: refresh and service snapshots |
+| Select Hub email | `hub email use-hub` | `test_management_hub.py`: pending and disabled states |
+| Send test email | `hub email test` | `test_management_hub.py`: recipient validation and queue outcome |
+| Show Hub DNS and update failure | `hub dns status` | `test_management_hub.py`: DNS snapshot |
+| Get HTTPS certificate | `certificate issue` | `test_management_certificates.py`: terms, HTTP and DNS requests, input and failures |
+| Configure certificate renewal | `certificate renewal show` / `certificate renewal set` | `test_management_certificates.py`: renewal and confirmation |
+| Set or clear APT HTTP proxy | `network proxy show` / `network proxy set` / `network proxy clear` | `test_management_system.py`: set/show, protected file and TTY; clear needs targeted evidence |
+| Set hostname | `system hostname show` / `system hostname set` | `test_management_system.py`: invalid hostname, missing mapping and restart failure |
+| Configure Confconsole autostart | `console autostart show` / `console autostart set` | `test_management_system.py`: idempotent disable |
+| Set system mail forwarding | `system mail-forwarding show` / `system mail-forwarding set` | `test_management_system.py`: custom alias and successful CLI action |
+| Set locale | `system locale show` / `system locale set` | `test_management_system.py`: failed apply; successful apply needs targeted evidence |
+| Set time zone | `system timezone show` / `system timezone set` | `test_management_system.py`: success, invalid input and failed apply |
+| Set keyboard | `system keyboard show` / `system keyboard set` | `test_management_system.py`: install consent, applied configuration and failures |
+| Choose automatic security update strategy | `updates strategy show` / `updates strategy set` | `test_management_system.py`: unknown existing state; successful change needs targeted evidence |
+
+Additional registered commands support the above actions. They are listed
+separately so discovery and read-only paths are included in acceptance:
+
+| Command | Relevant source tests or gap |
+| --- | --- |
+| `hub pending` | `test_management_hub.py`: pending request in both modes |
+| `hub poll` | `test_management_hub.py`: code input, replaced/denied/expired and linked states |
+| `certificate terms` | `test_management_certificates.py`: bounded request and both modes |
+| `certificate status` | No focused command test identified |
+| `certificate dns providers` | `test_management_certificates.py`: availability and provider list |
+| `certificate dns fields` | `test_management_certificates.py`: provider fields, secret exclusion and both modes |
+| `certificate dns install` | `test_management_certificates.py`: confirmation and install delegation |
+| `backup reports show` | `test_management_backup.py`: report state changes; show needs targeted evidence |
+
 ## Evidence ledger
 
-All rows above are **pending**. Group 7 records action-specific proof for both
-interfaces and supported contexts here or in a linked persistent evidence
-bundle, including exact source commits, package versions and hashes, fixture
-versus actual backend, command, result, expected failure and cleanup. The
-baseline Confconsole suite passed 214 tests in a dependency-equipped LAMP test
-server before implementation; that baseline is not acceptance evidence for new
-commands. Live-media installation, Hub browser approval and real backup restore
-require their own attributable acceptance evidence.
+On 28 November 2026, the Confconsole source suite at commit `5af8e94d` ran
+339 tests successfully in a disposable Debian Podman environment with the
+inspected app source trees mounted. The suite covers the fixture behaviors
+listed above; it is not a substitute for action-by-action installed-server
+acceptance. The inithooks suite at `8b059f0b` ran 359 tests, and the installer
+suite at `8f453cd7` ran 64 tests in disposable environments. Record the exact
+final source commits and package versions after integration.
+
+Candidate package smoke checks in the TurnKey orchestration repository at
+`.work/agent-cli-package-qa/run-px_9hzt4/`
+verified command ownership, help, JSON status, console help and exit, and
+fixture-backed legacy shortcuts in disposable containers. The synthetic
+candidate version is for QA and does not establish the release dependency
+floor. The installer candidate was installed with companion packages in a
+separate disposable container; its capability probe succeeded and the
+management command reported unavailable outside live media.
+
+Every matrix row remains pending installed-system acceptance. Group 7 must
+record the environment, exact package versions and hashes, command, observed
+result, expected failure and cleanup for both invocation modes and supported
+contexts. Live-media installation, Hub browser approval and real backup
+restore require attributable acceptance evidence.
