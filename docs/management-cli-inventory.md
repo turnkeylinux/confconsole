@@ -148,13 +148,13 @@ passed. A targeted-evidence gap remains open until a check exercises that action
 | Create first backup from main screen | `backup create` | `test_management_backup.py`: create plan-limit failure |
 | Refresh backup authorization guidance | `hub status --refresh` | `test_management_hub.py`: refresh snapshot |
 | Install security updates | `updates install` | `test_management_system.py`: failed update |
-| Interface list and configuration | `network interface list` / `network interface show` | `test_management_network.py`: bridge filter and disabled networking; list/show execution still needs targeted evidence |
+| Interface list and configuration | `network interface list` / `network interface show` | `test_management_network.py`: bridge filter and disabled networking; `test_management_acceptance.py`: list and show in both modes |
 | Set interface to DHCP | `network interface dhcp` | `test_management_network.py`: confirmation and failed-apply retry |
 | Set static IPv4 and DNS | `network interface static` | `test_management_network.py`: validation and failed apply |
 | Remove interface configuration | `network interface clear` | `test_management_network.py`: clear backend and console confirmation |
-| Select main-screen adapter | `network interface default` | No focused command test identified |
-| Reboot | `system reboot` | `test_management_system.py`: power confirmation pattern covers shutdown; reboot needs targeted evidence |
-| Shut down | `system shutdown` | `test_management_system.py`: confirmation and successful backend dispatch |
+| Select main-screen adapter | `network interface default` | `test_management_acceptance.py`: display-interface change in both modes |
+| Reboot | `system reboot` | `test_management_acceptance.py`: reboot success and failure in both modes, confirmation and cancellation |
+| Shut down | `system shutdown` | `test_management_system.py`: confirmation and backend dispatch; `test_management_acceptance.py`: success, failure and confirmation in both modes |
 | Install to disk | `system install` | `test_management_installer.py`: capability, confirmation and argument fixtures; installer `tests/test_unattended.py`, `tests/test_manual_layout.py`, `tests/test_lvm_safety.py` |
 | Show backup state | `backup status` | `test_management_backup.py`: status exit codes and both modes |
 | Set up backups | `backup setup` | `test_management_backup.py`: Hub requirement, setup URLs and pending/error cases |
@@ -171,14 +171,14 @@ passed. A targeted-evidence gap remains open until a check exercises that action
 | Show Hub DNS and update failure | `hub dns status` | `test_management_hub.py`: DNS snapshot |
 | Get HTTPS certificate | `certificate issue` | `test_management_certificates.py`: terms, HTTP and DNS requests, input and failures |
 | Configure certificate renewal | `certificate renewal show` / `certificate renewal set` | `test_management_certificates.py`: renewal and confirmation |
-| Set or clear APT HTTP proxy | `network proxy show` / `network proxy set` / `network proxy clear` | `test_management_system.py`: set/show, protected file and TTY; clear needs targeted evidence |
+| Set or clear APT HTTP proxy | `network proxy show` / `network proxy set` / `network proxy clear` | `test_management_system.py`: set/show, protected file and TTY; `test_management_acceptance.py`: clear in both modes |
 | Set hostname | `system hostname show` / `system hostname set` | `test_management_system.py`: invalid hostname, missing mapping and restart failure |
 | Configure Confconsole autostart | `console autostart show` / `console autostart set` | `test_management_system.py`: idempotent disable |
 | Set system mail forwarding | `system mail-forwarding show` / `system mail-forwarding set` | `test_management_system.py`: custom alias and successful CLI action |
-| Set locale | `system locale show` / `system locale set` | `test_management_system.py`: failed apply; successful apply needs targeted evidence |
+| Set locale | `system locale show` / `system locale set` | `test_management_system.py`: failed apply; `test_management_acceptance.py`: successful and failed apply in both modes |
 | Set time zone | `system timezone show` / `system timezone set` | `test_management_system.py`: success, invalid input and failed apply |
 | Set keyboard | `system keyboard show` / `system keyboard set` | `test_management_system.py`: install consent, applied configuration and failures |
-| Choose automatic security update strategy | `updates strategy show` / `updates strategy set` | `test_management_system.py`: unknown existing state; successful change needs targeted evidence |
+| Choose automatic security update strategy | `updates strategy show` / `updates strategy set` | `test_management_system.py`: unknown existing state; `test_management_acceptance.py`: successful change and error in both modes |
 
 Additional registered commands support the above actions. They are listed
 separately so discovery and read-only paths are included in acceptance:
@@ -188,7 +188,7 @@ separately so discovery and read-only paths are included in acceptance:
 | `hub pending` | `test_management_hub.py`: pending request in both modes |
 | `hub poll` | `test_management_hub.py`: code input, replaced/denied/expired and linked states |
 | `certificate terms` | `test_management_certificates.py`: bounded request and both modes |
-| `certificate status` | No focused command test identified |
+| `certificate status` | `test_management_acceptance.py`: status and secret filtering in both modes |
 | `certificate dns providers` | `test_management_certificates.py`: availability and provider list |
 | `certificate dns fields` | `test_management_certificates.py`: provider fields, secret exclusion and both modes |
 | `certificate dns install` | `test_management_certificates.py`: confirmation and install delegation |
