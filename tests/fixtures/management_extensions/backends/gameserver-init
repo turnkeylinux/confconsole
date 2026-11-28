@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Fixture: missing GAME exits zero without install, marker precedes final exit."""
+import os, pathlib, sys
+root = pathlib.Path(os.environ['FIXTURE_ROOT'])
+game = os.environ.get('GAME', '')
+(root / 'game-call').write_text(game)
+if not game:
+    raise SystemExit(0)
+if (root / 'game-fail-early').exists():
+    raise SystemExit(1)
+if not (root / 'installation.done').exists():
+    (root / 'gameserver').write_text('GAME="' + game + '"\n')
+    (root / 'installation.done').touch()
+# The real backend writes the marker before systemctl; its failure matters.
+if (root / 'game-fail-service').exists():
+    raise SystemExit(1)

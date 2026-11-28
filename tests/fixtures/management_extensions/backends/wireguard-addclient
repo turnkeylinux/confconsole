@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Fixture: NAME [ALLOWED_IPS], default route and generated path output."""
+import os, pathlib, sys
+if sys.argv[1:] == ['--help']:
+    print('usage: wireguard-addclient client_name [allowed_ips]')
+    raise SystemExit(0)
+if not 2 <= len(sys.argv) <= 3:
+    raise SystemExit(2)
+root = pathlib.Path(os.environ['FIXTURE_ROOT'])
+if (root / 'wireguard-fail').exists():
+    print('sensitive backend failure', file=sys.stderr)
+    raise SystemExit(1)
+name = sys.argv[1]
+allowed = sys.argv[2] if len(sys.argv) == 3 else '0.0.0.0/0'
+(root / 'wireguard-call').write_text(name + '\n' + allowed)
+(root / (name + '.conf')).write_text('PrivateKey = FIXTURE_PRIVATE_KEY\n')
+print('Generated /etc/wireguard/clients/' + name + '.conf')

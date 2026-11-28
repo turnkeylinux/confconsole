@@ -85,3 +85,33 @@ can destroy its contents. Pass `--force-wipe` only when you intend to erase
 existing disk data. `--dry-run` simulates destructive steps; `system install
 --help` lists manual partition and layout options. The command reports when a
 compatible scripted installer is unavailable on the current media.
+
+## Extension examples
+
+The test suite contains three fixture-only prototypes under
+`tests/fixtures/management_extensions/`. Each exports `register(registry)` and
+uses the normal command registry in both one-shot and interactive modes.
+WireGuard validates client names and passes an optional CIDR to
+`wireguard-addclient`. The helper writes private configuration and does not
+reliably report peer activation, so the prototype reports configuration
+creation without claiming the peer is active. The MySQL prototype checks that
+its configuration is readable before treating status exit 10 as disabled. The
+Game Server prototype validates the selected catalog entry and requires both a
+successful backend exit and the expected installation marker and game setting.
+These examples are test fixtures; app maintainers can package their own trusted
+extensions using the registration contract above.
+
+The source-contract test compares the fixture assumptions with the inspected
+app backend files. Run it with `TURNKEY_APP_SOURCES` set to the root of a
+TurnKey app source tree; if those backends change, reassess the fixture before
+updating its recorded source hashes.
+
+The fixture `metadata.py` demonstrates a static metadata entry for the
+WireGuard helper's usage command. The current registry requires a Python
+`register` function and handler; the fixture uses one generic handler to run
+the fixed argument list. Actions with inputs and changes need additional
+adapter logic: WireGuard validates the client name and CIDR, MySQL distinguishes
+its status exit codes and requires confirmation for changes, and Game Server
+validates the catalog selection and checks the resulting game and marker. The
+fixtures show the smallest shared-handler approach without introducing another
+extension format.
