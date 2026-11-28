@@ -24,3 +24,34 @@ must not collide with or prefix another command path.
 further input. The option must precede the command; command arguments are preserved verbatim. In the interactive console, enter `--json COMMAND` for a structured result, or start the console with `turnkey --json` to use JSON for each command. Command and extension diagnostics go to stderr in JSON mode. Interactive and one-shot invocation share the registry.
 
 For `status`, failed or interrupted security checks and failed probes return `error` with exit code 1. Missing helpers, unknown status and skipped checks return `unavailable` with exit code 3. A running update or backup awaiting setup returns `pending` with exit code 2 when no more severe condition is present. `ok` has exit code 0. The JSON data identifies each probe and includes the security helper result as a structured object.
+
+## Hub and certificates
+
+`hub connect` starts or resumes an approval request and returns its Hub URL and
+connection code. Open the URL, approve the request, then run `hub poll`; in the
+console it prompts for the code. For one-shot use, pass the code on standard
+input, for example `printf '%s\n' "$code" | sudo turnkey --json hub poll`.
+Polling checks the displayed code so a replaced request cannot be mistaken for
+an earlier one. `hub pending` shows the current request; `hub reconnect --yes`
+starts a new one. `hub status --refresh` retrieves current Hub service state;
+without `--refresh`, status uses the local snapshot. Use `hub email use-hub`,
+`hub email test RECIPIENT`, and `hub dns status` for the corresponding actions.
+A pending result uses exit code 2; expired, denied and replaced requests need a
+new connection attempt.
+
+Run `certificate terms` to obtain the current terms URL. Pass that exact URL
+with `certificate issue DOMAIN --challenge http-01 --terms-url URL
+--accept-terms --yes` to accept the terms and request a certificate. DNS-01
+uses `--challenge dns-01 --provider PROVIDER`; list providers with
+`certificate dns providers` after installing DNS tools with
+`certificate dns install --yes`. Run `certificate dns fields PROVIDER` to
+see the packaged example fields and authentication methods; for other providers,
+follow the returned Lexicon reference. Pass provider configuration as YAML on
+standard input with `--credentials-stdin`. In the console, enter a
+single-line JSON mapping at the hidden prompt. Without that option, the service
+uses its existing provider configuration or environment credentials. A DNS
+request that needs Lexicon or dnsutils requires the explicit
+`--install-dns-tools` option as well as confirmation. Use `--alias` to select
+an alias, or omit it to retain the existing configured alias. Use
+`certificate renewal show` and `certificate renewal set enable|disable` to
+inspect and change automatic renewal.
