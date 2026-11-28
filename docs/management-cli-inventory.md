@@ -103,24 +103,18 @@ commands, but their representative prototypes test the extension contract.
 On the checked LAMP 19.0.5 server, `command -v turnkey` resolves to
 `/usr/sbin/turnkey`, owned by the installed `inithooks` package. Its source is
 `inithooks/bin/turnkey` and `inithooks/debian/rules` links it into `/usr/sbin`.
-The current dispatcher accepts exactly one argument and requires root. It
-executes `hubservices.py --relink` for `turnkey connect` and
+The dispatcher in the LAMP 19.0.5 baseline accepts one argument and requires
+root. It executes `hubservices.py --relink` for `turnkey connect` and
 `turnkey-reconfigure` for `turnkey reconfigure`; both currently launch
 interactive workflows. `inithooks/docs/reconfigure.md`,
 `inithooks/tests/README.md` and first-boot messaging refer to those commands.
-The new command must keep this ownership and compatibility and must not create
-a competing `/usr/bin/turnkey` that changes behavior with `PATH` order.
+The management dispatcher keeps `/usr/sbin/turnkey` under `inithooks`
+ownership and preserves those two shortcuts.
 
-`confconsole/debian/control` currently depends on `inithooks (>= 2.3.6+24)`;
-`inithooks/debian/control` recommends `confconsole (>= 2.1.0~)`, and the
-`turnkey-hub` package depends on both. Source dependency declarations alone do
-not prove a compatible upgrade. Group 2 must test the old dispatcher with the
-new Confconsole backend, the new dispatcher with old or absent Confconsole,
-and both package upgrade orders. Preserve the two legacy commands in each
-supported combination; a missing new backend must give an actionable error.
-Derive any dependency floor from the versions of actual built companion
-packages and check installation with packages installed together. Do not claim
-that an old dispatcher exposes newly added command paths.
+The management CLI requires `inithooks (>= 2.3.12+8+g8b059f0)` for the
+dispatcher. The `turnkey-hub` package also depends on both packages. A system
+with an upgraded dispatcher and the older Confconsole backend reports that
+management commands are unavailable. The legacy shortcuts still dispatch.
 
 ## Extension prototypes
 
@@ -201,7 +195,14 @@ Evidence paths below are relative to `/home/z/projects/turnkey`. Candidate
 packages are for disposable QA; record final integrated revisions, versions and
 hashes before closing acceptance.
 
-- `.work/agent-cli-package-qa/run-igcpnh2m/` records Confconsole `80208f2`
+- `.work/agent-cli-final-gates/debian-versioned-b5bd1a9/` records the
+  dependency check with Confconsole `2.2.9+30+gb5bd1a9` and inithooks
+  `2.3.12+8+g8b059f0`. The package rejected inithooks `2.3.11`, then installed
+  with the matching companion packages. The installed manual and a JSON
+  hostname command passed. The inithooks suite ran 359 tests at `8b059f0`, the
+  installer suite ran 75 at `6b803d2`, and the Confconsole suite ran 391 at
+  `b5bd1a9`, with one Confconsole test skipped.
+- `.work/agent-cli-package-qa/run-bn79fy8w/` records Confconsole `6c12737`
   and inithooks `8b059f0` installed together, both upgrade orders, old
   inithooks rejection, an old backend, ownership, JSON status, console help
   and fixture-backed legacy shortcuts. Synthetic versions do not establish
@@ -211,13 +212,32 @@ hashes before closing acceptance.
   cancellation and interruption. Status selected the expected interface and
   address for simulated default routes and an explicit interface. The route
   and address inputs were fixtures; this is not a network reconfiguration test.
-- `.work/agent-cli-action-final/` records 40 passing assertions on the same
+- `.work/agent-cli-action-final/` records 40 passing assertions on the `80208f2`
   candidate in a disposable network-isolated LAMP container. Backup reporting,
   Confconsole autostart, update strategy and certificate renewal changed
   fixture files through one-shot JSON and interactive commands. The checks
   include unconfirmed one-shot changes and a missing renewal file. Interactive
-  changes requiring confirmation used `--yes`; mail delivery, actual updates and certificate issuance
-  were outside this test.
+  changes requiring confirmation used `--yes`. These checks covered local
+  settings. Mail delivery, package upgrades and issuance require separate checks.
+- `.work/agent-cli-action-b5bd1a9/` records installed update and power command
+  dispatch, mail forwarding and local Hub DNS status in both CLI modes.
+  The update and power helpers were fixtures. The real inithooks mail helper
+  changed isolated alias files and preserved a custom alias.
+- `.work/agent-cli-confconsole-ui-b5bd1a9/` records the no-adapter screen,
+  Advanced Menu and confirmed quit at 60, 80 and 120 columns in a container
+  without networking, plus navigation to network settings at 80 columns.
+  The installed certificate wizard recovered from a bad loopback directory
+  response and displayed the terms after retry. The test declined the terms.
+- `.work/agent-cli-cert-final/` verifies certificate terms, TLS failure and
+  retry, invalid domains, rollback, and a second attempt in both CLI modes
+  using `6c12737`. The real certificate service updated configuration and
+  rolled it back after a local wrapper fixture returned failure. The successful
+  retry verifies configuration, while certificate issuance and activation
+  remain untested in this run.
+- `.work/agent-cli-extension-qa-6c12737/` records the installed loader running
+  the WireGuard, MySQL and game-server prototypes in both modes with local
+  fixture backends. It also records a command collision, an unavailable
+  backend and confirmation that the package contains no prototype files.
 - `.work/agent-cli-backup-qa/final-80208f2/` records installed CLI and real
   TKLBAM encrypted file backup, restore and rollback, and a MariaDB backup and
   restore of synthetic data. A separate loopback HTTPS fixture exercised Hub
@@ -230,11 +250,18 @@ hashes before closing acceptance.
   synthetic QA package versions. `.work/agent-cli-live-qa/run-final-dryrun/`
   records a live-media dry run with Confconsole `80208f2`, inithooks `8b059f0`
   and installer `6b803d2`; both disposable disk hashes were unchanged.
+- `.work/agent-cli-live-qa/run-fixed-installed-settings/` records a guided
+  install and systemd boot with the Debian-versioned `b5bd1a9` packages.
+  Static configuration, DHCP, clear and DHCP recovery changed the guest's
+  network settings. Static and clear also succeeded after interactive
+  confirmation. The keyboard commands applied `gb` and restored `us` with
+  the real Debian packages. Keyboard settings and backend success were checked
+  through the CLI. Physical key output was outside the test.
 
 The source-test index covers fixture and unit checks separately. Installed
 acceptance remains open for each matrix case without matching evidence,
-including both invocation modes, applicable failure and recovery cases, real
-network and keyboard changes, certificate issuance and retry, and final
-package and live-media integration. Record environment, package identity,
+including interactive DHCP and keyboard changes on a running server,
+actual certificate issuance and activation, and linked Hub and app email
+service behavior. Record environment, package identity,
 observed results and cleanup for each remaining case; report genuinely
 unavailable contexts as such.
