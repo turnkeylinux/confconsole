@@ -191,17 +191,20 @@ separately so discovery and read-only paths are included in acceptance:
 
 ## Evidence ledger
 
-Evidence paths below are relative to `/home/z/projects/turnkey`. Candidate
-packages are for disposable QA; record final integrated revisions, versions and
-hashes before closing acceptance.
+Evidence paths below are relative to the TurnKey project checkout. The
+command-by-command audit in `.work/agent-cli-final-gates/action-matrix.md`
+identifies one-shot and interactive evidence, the package used and any open
+case for each command. The packages below were built for disposable QA.
 
 - `.work/agent-cli-final-gates/debian-versioned-b5bd1a9/` records the
   dependency check with Confconsole `2.2.9+30+gb5bd1a9` and inithooks
   `2.3.12+8+g8b059f0`. The package rejected inithooks `2.3.11`, then installed
   with the matching companion packages. The installed manual and a JSON
   hostname command passed. The inithooks suite ran 359 tests at `8b059f0`, the
-  installer suite ran 75 at `6b803d2`, and the Confconsole suite ran 391 at
-  `b5bd1a9`, with one Confconsole test skipped.
+  installer suite ran 75 at `6b803d2`, and the Confconsole suite passed all
+  391 tests with the three inspected app sources and inithooks mounted. The
+  same Debian-versioned packages passed both upgrade orders in
+  `.work/agent-cli-final-gates/real-version-upgrades/`.
 - `.work/agent-cli-package-qa/run-bn79fy8w/` records Confconsole `6c12737`
   and inithooks `8b059f0` installed together, both upgrade orders, old
   inithooks rejection, an old backend, ownership, JSON status, console help
@@ -223,6 +226,17 @@ hashes before closing acceptance.
   dispatch, mail forwarding and local Hub DNS status in both CLI modes.
   The update and power helpers were fixtures. The real inithooks mail helper
   changed isolated alias files and preserved a custom alias.
+- `.work/agent-cli-reads-b5bd1a9/` verifies read commands in both modes and
+  interactive proxy changes. `.work/agent-cli-hub-b5bd1a9/` verifies linked
+  refresh, DNS, email selection, test-email submission and pending reconnect
+  in both modes using a controlled Hub helper. These checks record requests
+  and results at the helper boundary.
+- `.work/agent-cli-dns-b5bd1a9/` verifies provider listing and DNS tool
+  discovery in both modes using the installed wrapper and a fixture executable.
+- `.work/agent-cli-interactive-b5bd1a9/` records a real TKLBAM backup, restore
+  and rollback through the interactive CLI with local storage. It also records
+  Hub pairing and pending approval using the installed helper and a local TLS
+  Hub fixture. Passphrase and connection-code entry were checked for echo.
 - `.work/agent-cli-confconsole-ui-b5bd1a9/` records the no-adapter screen,
   Advanced Menu and confirmed quit at 60, 80 and 120 columns in a container
   without networking, plus navigation to network settings at 80 columns.
@@ -231,9 +245,10 @@ hashes before closing acceptance.
 - `.work/agent-cli-cert-final/` verifies certificate terms, TLS failure and
   retry, invalid domains, rollback, and a second attempt in both CLI modes
   using `6c12737`. The real certificate service updated configuration and
-  rolled it back after a local wrapper fixture returned failure. The successful
-  retry verifies configuration, while certificate issuance and activation
-  remain untested in this run.
+  rolled it back after a local wrapper fixture returned failure.
+  `.work/agent-cli-pebble-b5bd1a9/` records the real wrapper issuing a local
+  certificate with Pebble and installing a matching certificate and key. The
+  test CA bypassed challenge validation and the guest used a service shim.
 - `.work/agent-cli-extension-qa-6c12737/` records the installed loader running
   the WireGuard, MySQL and game-server prototypes in both modes with local
   fixture backends. It also records a command collision, an unavailable
@@ -257,11 +272,19 @@ hashes before closing acceptance.
   confirmation. The keyboard commands applied `gb` and restored `us` with
   the real Debian packages. Keyboard settings and backend success were checked
   through the CLI. Physical key output was outside the test.
+- `.work/agent-cli-live-qa/run-final-interactive-install-udev/` records an
+  interactive dry run, declined confirmation with the target unpartitioned,
+  and confirmed guided LVM installation. The unrelated disk hash matched.
+- `.work/agent-cli-live-qa/run-remaining-installed-settings-retry/` records
+  interactive DHCP, display interface changes in both modes, and a confirmed
+  one-shot shutdown that powered off the guest. The keyboard layout changed to
+  `gb` and back to `us` through interactive confirmation. The shutdown left
+  the harness without its last marker. The command receipt and serial log
+  record the successful commands and guest poweroff.
 
 The source-test index covers fixture and unit checks separately. Installed
 acceptance remains open for each matrix case without matching evidence,
-including interactive DHCP and keyboard changes on a running server,
-actual certificate issuance and activation, and linked Hub and app email
-service behavior. Record environment, package identity,
+including external ACME challenge validation, service activation, and delivery
+through linked Hub and app email services. Record environment, package identity,
 observed results and cleanup for each remaining case; report genuinely
 unavailable contexts as such.
