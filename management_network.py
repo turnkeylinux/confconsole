@@ -102,10 +102,7 @@ def _apply(method):
             except ValueError as exc:
                 return Result('error', message=str(exc), exit_code=2)
             values = (args.address, args.netmask, args.gateway, addresses)
-        current_method = ifutil.get_ifmethod(name)
-        if (method == 'dhcp' and current_method == 'dhcp') or (method == 'clear' and current_method == 'manual'):
-            return Result('ok', message='Network configuration already selected.')
-        if method == 'static' and current_method == 'static':
+        if method == 'static' and ifutil.get_ifmethod(name) == 'static':
             current_addr, current_mask, current_gateway, current_dns = ifutil.get_ipconf(name, True)
             if (current_addr, current_mask, current_gateway or '', current_dns) == values:
                 return Result('ok', message='Network configuration already selected.')

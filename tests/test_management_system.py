@@ -97,6 +97,13 @@ class SystemTests(unittest.TestCase):
         if pid == 0:
             import sys
             ctx = Context(sys.stdin, sys.stdout, sys.stderr)
+            original = system.termios.tcsetattr
+            def delayed_tcsetattr(fd, when, attrs):
+                # Give the parent time to respond if the prompt is printed early.
+                if not attrs[3] & system.termios.ECHO:
+                    time.sleep(0.3)
+                return original(fd, when, attrs)
+            system.termios.tcsetattr = delayed_tcsetattr
             try:
                 value = system._read_proxy(ctx)
                 print('received' if value == 'http://u:secret@example.org' else 'bad', flush=True)
@@ -227,3 +234,26 @@ class SystemTests(unittest.TestCase):
             rootmail.status.return_value = {'state': 'disabled', 'address': 'admin@example.org'}
             self.assertEqual(0, self.registry.dispatch(['system', 'mail-forwarding', 'set', 'enable', '--yes'], self.context).exit_code)
             rootmail.set_forwarding.assert_called_once_with(True)
+
+    def test_proxy_tty_restores_echo_on_interrupted_input(self):
+        import os, pty, termios
+        master, slave = pty.openpty()
+        class InterruptedInput:
+            def isatty(self):
+                return True
+            def fileno(self):
+                return slave
+            def readline(self, limit):
+                self.echo_during_read = termios.tcgetattr(slave)[3] & termios.ECHO
+                raise KeyboardInterrupt
+        incoming = InterruptedInput()
+        context = Context(incoming, io.StringIO(), io.StringIO())
+        original = termios.tcgetattr(slave)
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                system._read_proxy(context)
+            self.assertFalse(incoming.echo_during_read)
+            self.assertEqual(original, termios.tcgetattr(slave))
+        finally:
+            os.close(master)
+            os.close(slave)

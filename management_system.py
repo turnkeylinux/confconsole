@@ -102,7 +102,6 @@ def _proxy_show(args, ctx):
 def _read_proxy(ctx):
     if not ctx.stdin.isatty():
         return ctx.stdin.readline(4097).rstrip('\n')
-    print('APT proxy URL: ', end='', file=ctx.stderr, flush=True)
     try:
         fd = ctx.stdin.fileno()
         original = termios.tcgetattr(fd)
@@ -112,6 +111,7 @@ def _read_proxy(ctx):
     except (AttributeError, OSError, termios.error):
         raise ValueError('Cannot securely read proxy URL from terminal.')
     try:
+        print('APT proxy URL: ', end='', file=ctx.stderr, flush=True)
         return ctx.stdin.readline(4097).rstrip('\n')
     finally:
         termios.tcsetattr(fd, termios.TCSANOW, original)

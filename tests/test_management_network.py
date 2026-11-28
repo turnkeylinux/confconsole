@@ -51,6 +51,21 @@ class NetworkCommandTests(unittest.TestCase):
         self.assertEqual(1, result.exit_code)
         self.backend.set_static.assert_called_once_with('eth0', '192.0.2.1', '255.255.255.0', '', ['2001:db8::1'])
 
+    def test_retry_dhcp_after_failed_apply_even_if_configured(self):
+        self.backend.get_ifmethod.return_value = 'dhcp'
+        self.backend.set_dhcp.side_effect = ['DHCP failed', None]
+        first = self.run_command('dhcp', 'eth0', '--yes')
+        second = self.run_command('dhcp', 'eth0', '--yes')
+        self.assertEqual(1, first.exit_code)
+        self.assertEqual(0, second.exit_code)
+        self.assertEqual(2, self.backend.set_dhcp.call_count)
+
+    def test_clear_manual_interface_still_invokes_backend(self):
+        self.backend.get_ifmethod.return_value = 'manual'
+        result = self.run_command('clear', 'eth0', '--yes')
+        self.assertEqual(0, result.exit_code)
+        self.backend.unconfigure_if.assert_called_once_with('eth0')
+
     def test_disabled_network_is_unavailable(self):
         with patch.object(network, '_configuration', return_value=types.SimpleNamespace(networking=False)):
             result = self.run_command('clear', 'eth0', '--yes')
