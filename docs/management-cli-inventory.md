@@ -36,7 +36,8 @@ change; **S** means verify protected input and no secret in argv, output or
 logs; **E** means exercise external approval or service unavailability and a
 resume or retry; **I** means interruption and retry; **N** means networking
 change can disconnect the caller. `P` is the ordinary positive case; every row
-also has the common negative cases above. Installed-system acceptance evidence is pending for every row.
+also has the common negative cases above. The evidence ledger records installed
+checks and the cases that remain open.
 
 ### Core and main screen
 
@@ -196,25 +197,44 @@ separately so discovery and read-only paths are included in acceptance:
 
 ## Evidence ledger
 
-On 28 November 2026, the Confconsole source suite at commit `5af8e94d` ran
-339 tests successfully in a disposable Debian Podman environment with the
-inspected app source trees mounted. The suite covers the fixture behaviors
-listed above; it is not a substitute for action-by-action installed-server
-acceptance. The inithooks suite at `8b059f0b` ran 359 tests, and the installer
-suite at `8f453cd7` ran 64 tests in disposable environments. Record the exact
-final source commits and package versions after integration.
+Evidence paths below are relative to `/home/z/projects/turnkey`. Candidate
+packages are for disposable QA; record final integrated revisions, versions and
+hashes before closing acceptance.
 
-Candidate package smoke checks in the TurnKey orchestration repository at
-`.work/agent-cli-package-qa/run-px_9hzt4/`
-verified command ownership, help, JSON status, console help and exit, and
-fixture-backed legacy shortcuts in disposable containers. The synthetic
-candidate version is for QA and does not establish the release dependency
-floor. The installer candidate was installed with companion packages in a
-separate disposable container; its capability probe succeeded and the
-management command reported unavailable outside live media.
+- `.work/agent-cli-package-qa/run-igcpnh2m/` records Confconsole `80208f2`
+  and inithooks `8b059f0` installed together, both upgrade orders, old
+  inithooks rejection, an old backend, ownership, JSON status, console help
+  and fixture-backed legacy shortcuts. Synthetic versions do not establish
+  the release dependency floor.
+- `.work/agent-cli-installed-qa/80208f2/` records installed help and literal
+  argument handling, proxy set and clear with duplicate settings, and console
+  cancellation and interruption. Status selected the expected interface and
+  address for simulated default routes and an explicit interface. The route
+  and address inputs were fixtures; this is not a network reconfiguration test.
+- `.work/agent-cli-action-final/` records 40 passing assertions on the same
+  candidate in a disposable network-isolated LAMP container. Backup reporting,
+  Confconsole autostart, update strategy and certificate renewal changed
+  fixture files through one-shot JSON and interactive commands. The checks
+  include unconfirmed one-shot changes and a missing renewal file. Interactive
+  changes requiring confirmation used `--yes`; mail delivery, actual updates and certificate issuance
+  were outside this test.
+- `.work/agent-cli-backup-qa/final-80208f2/` records installed CLI and real
+  TKLBAM encrypted file backup, restore and rollback, and a MariaDB backup and
+  restore of synthetic data. A separate loopback HTTPS fixture exercised Hub
+  pairing and backup setup. These checks used Confconsole `80208f2`, a synthetic
+  Hub and local storage; production Hub, browser approval and cloud storage
+  remain untested.
+- `.work/agent-cli-live-qa/run-normal-03/` and `run-lvm-fixed-01/` record
+  disposable KVM installation, normal boot and LVM safety checks using
+  Confconsole `5af8e94`, inithooks `8b059f0` and installer `6b803d2` with
+  synthetic QA package versions. `.work/agent-cli-live-qa/run-final-dryrun/`
+  records a live-media dry run with Confconsole `80208f2`, inithooks `8b059f0`
+  and installer `6b803d2`; both disposable disk hashes were unchanged.
 
-Every matrix row remains pending installed-system acceptance. Group 7 must
-record the environment, exact package versions and hashes, command, observed
-result, expected failure and cleanup for both invocation modes and supported
-contexts. Live-media installation, Hub browser approval and real backup
-restore require attributable acceptance evidence.
+The source-test index covers fixture and unit checks separately. Installed
+acceptance remains open for each matrix case without matching evidence,
+including both invocation modes, applicable failure and recovery cases, real
+network and keyboard changes, certificate issuance and retry, and final
+package and live-media integration. Record environment, package identity,
+observed results and cleanup for each remaining case; report genuinely
+unavailable contexts as such.
