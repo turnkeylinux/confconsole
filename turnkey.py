@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Local TurnKey management command and interactive console."""
 import json
+import os
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 import shlex
 import sys
@@ -8,6 +10,27 @@ from management_registry import Context, Registry, Result, load_extensions
 import management_status
 
 EXTENSIONS = Path('/usr/lib/confconsole/management-extensions')
+
+
+@contextmanager
+def diagnostics_only():
+    """Keep Python and inherited subprocess output off structured stdout."""
+    try:
+        source_fd = sys.stdout.fileno()
+        target_fd = sys.stderr.fileno()
+    except (AttributeError, OSError, ValueError):
+        with redirect_stdout(sys.stderr):
+            yield
+        return
+    sys.stdout.flush()
+    saved = os.dup(source_fd)
+    try:
+        os.dup2(target_fd, source_fd)
+        with redirect_stdout(sys.stderr):
+            yield
+    finally:
+        os.dup2(saved, source_fd)
+        os.close(saved)
 
 
 def render(result, output, json_mode=False):
@@ -23,19 +46,31 @@ def render(result, output, json_mode=False):
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
-    json_mode = '--json' in args
-    args = [arg for arg in args if arg != '--json']
+    json_mode = bool(args and args[0] == '--json')
+    if json_mode:
+        args.pop(0)
     registry = Registry()
     management_status.register(registry)
     try:
-        load_extensions(registry, EXTENSIONS)
-    except (OSError, ValueError, AttributeError, SyntaxError) as exc:
+        with diagnostics_only():
+            load_extensions(registry, EXTENSIONS)
+    except (Exception, SystemExit) as exc:
         result = Result('error', message='Cannot load management extensions: ' + str(exc), exit_code=1)
         render(result, sys.stdout, json_mode)
         return result.exit_code
     context = Context(sys.stdin, sys.stdout, sys.stderr)
+
+    def dispatch(words, structured):
+        context.stdout = sys.stderr if structured else sys.stdout
+        try:
+            if structured:
+                with diagnostics_only():
+                    return registry.dispatch(words, context)
+            return registry.dispatch(words, context)
+        except (Exception, SystemExit) as exc:
+            return Result('error', message=f'Command failed: {exc}', exit_code=1)
     if args or not sys.stdin.isatty():
-        result = registry.dispatch(args, context)
+        result = dispatch(args, json_mode)
         render(result, sys.stdout, json_mode)
         return result.exit_code
     import readline
@@ -68,7 +103,10 @@ def main(argv=None):
             continue
         if words == ['exit'] or words == ['quit']:
             return 0
-        render(registry.dispatch(words, context), sys.stdout, json_mode)
+        structured = json_mode or words[0] == '--json'
+        if words[0] == '--json':
+            words.pop(0)
+        render(dispatch(words, structured), sys.stdout, structured)
 
 
 if __name__ == '__main__':

@@ -1,9 +1,10 @@
 """Shared command registry and privileged extension loading for turnkey."""
 import argparse
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import stat
+import sys
 import types
 
 
@@ -47,7 +48,9 @@ class Registry:
         self.commands = {}
 
     def register(self, command: Command) -> None:
-        if not command.path or any(not p or p.startswith('-') for p in command.path):
+        if (not command.path or command.path[0] in ('help', '?', 'exit', 'quit')
+                or any(not p or p.startswith('-') or p in ('help', '?')
+                       for p in command.path)):
             raise ValueError('invalid command path')
         if command.path in self.commands or any(
             path[:len(command.path)] == command.path or command.path[:len(path)] == path
@@ -95,9 +98,9 @@ class Registry:
                       if tuple(argv[:len(path)]) == path), None)
         if not match:
             return Result('error', message='Unknown command. Use help to list commands.', exit_code=2)
-        parser = Parser(prog='turnkey ' + ' '.join(match.path), add_help=False)
-        match.configure(parser)
         try:
+            parser = Parser(prog='turnkey ' + ' '.join(match.path), add_help=False)
+            match.configure(parser)
             args = parser.parse_args(argv[len(match.path):])
             availability = match.available()
             if availability is not True:
@@ -105,8 +108,8 @@ class Registry:
             return match.handler(args, context)
         except ParseError as exc:
             return Result('error', message=str(exc), exit_code=2)
-        except (OSError, ValueError) as exc:
-            return Result('error', message=str(exc), exit_code=1)
+        except (Exception, SystemExit) as exc:
+            return Result('error', message=f'Command failed: {exc}', exit_code=1)
 
 
 def _check(st, directory=False):
@@ -147,8 +150,13 @@ def load_extensions(registry: Registry, directory: Path) -> None:
                     code = compile(source.read(), str(directory / name), 'exec')
                 module = types.ModuleType('turnkey_extension_' + name[:-3])
                 module.__file__ = str(directory / name)
-                exec(code, module.__dict__)
-                module.register(registry)
+                sys.modules[module.__name__] = module
+                try:
+                    exec(code, module.__dict__)
+                    module.register(registry)
+                except BaseException:
+                    sys.modules.pop(module.__name__, None)
+                    raise
             finally:
                 if module_fd != -1:
                     os.close(module_fd)

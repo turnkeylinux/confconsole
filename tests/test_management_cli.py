@@ -76,13 +76,100 @@ class RegistryTests(unittest.TestCase):
 
     def test_main_json_and_non_tty_help(self):
         out = io.StringIO()
-        with patch.object(turnkey, 'load_extensions'), patch('sys.stdout', out):
+        with patch.object(turnkey, 'load_extensions'), patch('sys.stdout', out), \
+             patch.object(turnkey.management_status, 'status', return_value=mr.Result('ok')):
             self.assertEqual(turnkey.main(['--json', 'status']), 0)
         self.assertEqual(json.loads(out.getvalue())['status'], 'ok')
         out = io.StringIO()
         with patch.object(turnkey, 'load_extensions'), patch('sys.stdout', out), patch('sys.stdin', io.StringIO()):
             self.assertEqual(turnkey.main([]), 0)
         self.assertIn('status', out.getvalue())
+
+    def test_reserved_roots(self):
+        for name in ('help', '?', 'exit', 'quit'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.registry.register(mr.Command((name, 'foo'), 'reserved', None))
+        for name in ('help', '?'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.registry.register(mr.Command(('nested', name), 'reserved', None))
+
+    def test_nested_reserved_extension_rejected_in_both_modes(self):
+        def load(registry, directory):
+            registry.register(mr.Command(('nested', 'help'), 'unreachable', None))
+        for interactive in (False, True):
+            out = io.StringIO(); stdin = io.StringIO(); stdin.isatty = lambda: interactive
+            with self.subTest(interactive=interactive), patch.object(turnkey, 'load_extensions', load), \
+                 patch('sys.stdout', out), patch('sys.stdin', stdin):
+                self.assertEqual(turnkey.main([]), 1)
+            self.assertIn('invalid command path', out.getvalue())
+
+    def test_extension_exception_is_json(self):
+        for exc in (RuntimeError('failed'), ImportError('broken'), SystemExit('exit')):
+            out = io.StringIO(); err = io.StringIO()
+            with patch.object(turnkey, 'load_extensions', side_effect=exc), \
+                 patch('sys.stdout', out), patch('sys.stderr', err):
+                self.assertEqual(turnkey.main(['--json', 'status']), 1)
+            self.assertEqual(json.loads(out.getvalue())['status'], 'error')
+
+    def test_json_option_prefix_and_console(self):
+        out = io.StringIO(); err = io.StringIO()
+        def load(registry, directory):
+            def configure(parser): parser.add_argument('value')
+            def handler(args, ctx):
+                print('noise')
+                return mr.Result('ok', {'value': args.value})
+            registry.register(mr.Command(('echo',), 'echo', handler, configure))
+        with patch.object(turnkey, 'load_extensions', load), patch('sys.stdout', out), patch('sys.stderr', err):
+            self.assertEqual(turnkey.main(['--json', 'echo', '--', '--json']), 0)
+        self.assertEqual(json.loads(out.getvalue())['data']['value'], '--json')
+        self.assertIn('noise', err.getvalue())
+        out = io.StringIO(); err = io.StringIO(); stdin = io.StringIO(); stdin.isatty = lambda: True
+        with patch.object(turnkey, 'load_extensions', load), patch('sys.stdout', out), \
+             patch('sys.stderr', err), patch('sys.stdin', stdin), \
+             patch('builtins.input', side_effect=['--json echo value', 'exit']):
+            self.assertEqual(turnkey.main([]), 0)
+        self.assertEqual(json.loads(out.getvalue())['data']['value'], 'value')
+
+    def test_json_excludes_extension_subprocess_stdout(self):
+        import subprocess
+        import sys
+        script = """import os, sys, turnkey
+from management_registry import Command, Result
+def load(registry, directory):
+    print('registration noise')
+    def run(args, context):
+        os.write(1, b'child output\\n')
+        return Result('ok')
+    registry.register(Command(('noisy',), 'noisy', run))
+turnkey.load_extensions = load
+sys.exit(turnkey.main(['--json', 'noisy']))
+"""
+        result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['status'], 'ok')
+        self.assertIn('registration noise', result.stderr)
+        self.assertIn('child output', result.stderr)
+
+    def test_status_health_and_failures(self):
+        import management_status as status
+        for daily, expected in [('success', 'ok'), ('failed', 'error'),
+                                ('running', 'pending'), ('unknown', 'unavailable')]:
+            security = {'state': 'ok', 'output': json.dumps({'schema_version': 1, 'result': 'success', 'daily': {'result': daily}})}
+            with patch.object(status, '_probe', side_effect=[{'state': 'ok'}, security]):
+                result = status.status(None, self.ctx)
+            self.assertEqual(result.status, expected)
+            self.assertEqual(result.exit_code == 0, expected == 'ok')
+        security = {'state': 'ok', 'output': json.dumps({'schema_version': 1, 'result': 'failed', 'daily': {'result': 'success'}})}
+        with patch.object(status, '_probe', side_effect=[{'state': 'ok'}, security]):
+            self.assertEqual(status.status(None, self.ctx).status, 'error')
+        with patch.object(status, '_probe', side_effect=[{'state': 'error'}, {'state': 'ok', 'output': '{'}]):
+            self.assertEqual(status.status(None, self.ctx).status, 'error')
+
+    def test_extension_dataclass_import(self):
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / 'example.py').write_text('from dataclasses import dataclass\n@dataclass\nclass T:\n    x: int\ndef register(registry):\n    pass\n')
+            with patch.object(mr, '_check'):
+                mr.load_extensions(self.registry, Path(temp))
 
     def test_interactive_uses_same_dispatch(self):
         out = io.StringIO(); err = io.StringIO()
