@@ -20,12 +20,46 @@ class RegistryTests(unittest.TestCase):
 
     def test_help_errors_and_completion(self):
         self.assertIn('network show', self.registry.dispatch(['help'], self.ctx).message)
-        self.assertIn('Show network', self.registry.dispatch(['network', 'show', '?'], self.ctx).message)
+        for token in ('--help', 'help', '?'):
+            self.assertIn('Show network', self.registry.dispatch(['network', 'show', token], self.ctx).message)
         self.assertEqual(self.registry.complete(['net']), ['network'])
         self.assertEqual(self.registry.complete(['network', 's']), ['show'])
         self.assertNotEqual(self.registry.dispatch(['missing'], self.ctx).exit_code, 0)
         self.assertNotEqual(self.registry.dispatch(['network', 'show', '--bad'], self.ctx).exit_code, 0)
         self.assertEqual(self.registry.dispatch(['network', 'show'], self.ctx).data, {'name': 'test'})
+
+    def test_positional_help_is_an_argument(self):
+        def configure(parser):
+            parser.add_argument('value')
+        self.registry.register(mr.Command(('set',), 'Set value',
+            lambda args, context: mr.Result('ok', data=args.value), configure))
+        for value in ('help', '?'):
+            self.assertEqual(value, self.registry.dispatch(['set', value], self.ctx).data)
+        self.assertIn('usage:', self.registry.dispatch(['set', '--help'], self.ctx).message)
+        self.assertEqual('--help', self.registry.dispatch(['set', '--', '--help'], self.ctx).data)
+
+    def test_interrupt_returns_json_and_interactive_continues_after_cleanup(self):
+        events = []
+        def load(registry, directory):
+            def handler(args, ctx):
+                try:
+                    raise KeyboardInterrupt()
+                finally:
+                    events.append('cleaned')
+            registry.register(mr.Command(('interrupt',), 'interrupt', handler))
+        out = io.StringIO()
+        with patch.object(turnkey, 'load_extensions', load), patch('sys.stdout', out):
+            self.assertEqual(130, turnkey.main(['--json', 'interrupt']))
+        result = json.loads(out.getvalue())
+        self.assertEqual(('error', 130), (result['status'], result['exit_code']))
+        self.assertEqual(['cleaned'], events)
+        out = io.StringIO(); stdin = io.StringIO(); stdin.isatty = lambda: True
+        with patch.object(turnkey, 'load_extensions', load), patch('sys.stdout', out), \
+             patch('sys.stdin', stdin), patch('builtins.input', side_effect=['interrupt', 'help', 'exit']):
+            self.assertEqual(0, turnkey.main([]))
+        self.assertEqual(['cleaned', 'cleaned'], events)
+        self.assertIn('Command interrupted.', out.getvalue())
+        self.assertIn('Commands:', out.getvalue())
 
     def test_collisions_and_availability(self):
         with self.assertRaises(ValueError):

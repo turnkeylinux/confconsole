@@ -41,7 +41,7 @@ class SystemTests(unittest.TestCase):
     def test_proxy_secret_is_read_from_stdin_and_redacted(self):
         from unittest.mock import Mock
         plugin = Mock()
-        plugin.get_proxy.side_effect = ['', 'http://user:secret@proxy.example:8080']
+        plugin.get_proxy.return_value = 'http://user:secret@proxy.example:8080'
         plugin.CONF = '/nonexistent/apt-proxy'
         self.context.stdin = io.StringIO('http://user:secret@proxy.example:8080\n')
         with patch.object(system, '_plugin', return_value=plugin), patch.object(system, '_write_proxy') as write:
@@ -73,6 +73,11 @@ class SystemTests(unittest.TestCase):
             self.assertEqual(3, result.exit_code)
             self.assertEqual(2, run.call_count)
 
+    def test_hostname_help_is_a_valid_positional_value(self):
+        result = self.registry.dispatch(['system', 'hostname', 'set', 'help'], self.context)
+        self.assertEqual(2, result.exit_code)
+        self.assertIn('requires --yes', result.message)
+
     def test_invalid_hostname_never_calls_hostname(self):
         with patch.object(system.subprocess, 'run') as run:
             result = self.registry.dispatch(['system', 'hostname', 'set', 'bad/name', '--yes'], self.context)
@@ -90,6 +95,60 @@ class SystemTests(unittest.TestCase):
             self.assertEqual(0o600, path.stat().st_mode & 0o777)
             self.assertIn('Acquire::Retries "3";', path.read_text())
             self.assertIn('user:secret@proxy.example:8080', path.read_text())
+
+    def test_proxy_set_skips_normalized_private_file(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'proxy'
+            path.write_text('Acquire::http::Proxy "http://same";\n')
+            path.chmod(0o600)
+            self.context.stdin = io.StringIO('http://same\n')
+            with patch.object(system, '_plugin', return_value=SimpleNamespace(CONF=str(path))), \
+                 patch.object(system, '_write_proxy') as write:
+                result = self.registry.dispatch(['network', 'proxy', 'set'], self.context)
+                self.assertEqual(0, result.exit_code)
+                write.assert_not_called()
+                path.chmod(0o644)
+                self.context.stdin = io.StringIO('http://same\n')
+                self.assertEqual(0, self.registry.dispatch(['network', 'proxy', 'set'], self.context).exit_code)
+                write.assert_called_once_with('http://same')
+
+    def test_duplicate_proxy_settings_are_normalized_for_apt(self):
+        import subprocess
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'proxy'
+            path.write_text('Acquire::Retries "3";\nAcquire::http::Proxy "http://first";\n'
+                            '  Acquire::http::Proxy "http://last";\n')
+            plugin = SimpleNamespace(CONF=str(path), get_proxy=lambda: 'http://last')
+            with patch.object(system, '_plugin', return_value=plugin):
+                self.context.stdin = io.StringIO('http://new\n')
+                self.assertEqual(0, self.registry.dispatch(['network', 'proxy', 'set'], self.context).exit_code)
+                output = subprocess.check_output(['apt-config', '-c', str(path), 'dump'], text=True)
+                self.assertIn('Acquire::http::Proxy "http://new";', output)
+                self.assertIn('Acquire::Retries "3";', output)
+                self.assertEqual(1, path.read_text().count('Acquire::http::Proxy'))
+                self.assertEqual(0, self.registry.dispatch(['network', 'proxy', 'clear', '--yes'], self.context).exit_code)
+                output = subprocess.check_output(['apt-config', '-c', str(path), 'dump'], text=True)
+                self.assertIn('Acquire::http::Proxy "";', output)
+                self.assertIn('Acquire::Retries "3";', output)
+
+    def test_clear_same_line_proxy_assignments_preserves_other_directives(self):
+        import subprocess
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'proxy'
+            path.write_text('Acquire::http::Proxy ""; Acquire::http::Proxy "http://last"; '
+                            'Acquire::Retries "3"; // Acquire::http::Proxy "http://comment";\n')
+            plugin = SimpleNamespace(CONF=str(path), get_proxy=lambda: '')
+            with patch.object(system, '_plugin', return_value=plugin):
+                result = self.registry.dispatch(['network', 'proxy', 'clear', '--yes'], self.context)
+            self.assertEqual(0, result.exit_code)
+            output = subprocess.check_output(['apt-config', '-c', str(path), 'dump'], text=True)
+            self.assertIn('Acquire::http::Proxy "";', output)
+            self.assertIn('Acquire::Retries "3";', output)
+            self.assertIn('// Acquire::http::Proxy "http://comment";', path.read_text())
+            self.assertEqual([''], system._proxy_matches(path.read_text()))
 
     def test_proxy_tty_input_does_not_echo(self):
         import os, pty, select, time

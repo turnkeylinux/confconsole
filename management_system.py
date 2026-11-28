@@ -18,6 +18,16 @@ HOSTNAME_FILE = Path('/etc/hostname')
 HOSTS_FILE = Path('/etc/hosts')
 POSTFIX_FILE = Path('/etc/postfix/main.cf')
 INTERFACES_FILE = Path('/etc/network/interfaces')
+APT_TOKENS = re.compile(
+    r'(?P<comment>/\*.*?\*/|//[^\n]*|\#[^\n]*)'
+    r'|(?P<proxy>\bAcquire::http::Proxy\s+"(?P<value>(?:\\.|[^"\\])*)"\s*;)'
+    r'|(?P<string>"(?:\\.|[^"\\])*")', re.IGNORECASE | re.DOTALL)
+
+
+def _proxy_matches(text):
+    return [match.group('value') for match in APT_TOKENS.finditer(text)
+            if match.lastgroup == 'proxy']
+
 
 
 def _yes(p):
@@ -128,11 +138,10 @@ def _write_proxy(proxy):
         raise OSError('Proxy configuration is a symlink')
     text = target.read_text() if target.exists() else ''
     line = 'Acquire::http::Proxy "' + proxy + '";'
-    pattern = r'^Acquire::http::Proxy "[^\n]*";'
-    if re.search(pattern, text, re.M):
-        text = re.sub(pattern, lambda _: line, text, count=1, flags=re.M)
-    else:
-        text += ('\n' if text and not text.endswith('\n') else '') + line + '\n'
+    # APT accepts repeated assignments and uses the last value. Remove every
+    # assignment in this file before appending the desired effective value.
+    text = APT_TOKENS.sub(lambda match: '' if match.lastgroup == 'proxy' else match.group(), text)
+    text += ('\n' if text and not text.endswith('\n') else '') + line + '\n'
     fd, filename = tempfile.mkstemp(prefix='.turnkey-proxy-', dir=target.parent, text=True)
     try:
         os.fchmod(fd, 0o600)
@@ -158,12 +167,12 @@ def _proxy_set(args, ctx):
         parsed.port
     except ValueError:
         return Result('error', message='Invalid proxy URL or secure input unavailable.', exit_code=2)
-    plugin = _plugin('Proxy_Settings/apt.py')
-    target = Path(plugin.CONF)
-    if (plugin.get_proxy() == proxy and target.is_file() and not target.is_symlink()
-            and stat.S_IMODE(target.stat().st_mode) & 0o077 == 0):
-        return Result('ok', message='APT proxy already configured.')
     try:
+        target = Path(_plugin('Proxy_Settings/apt.py').CONF)
+        if target.is_file() and not target.is_symlink():
+            matches = _proxy_matches(target.read_text())
+            if (matches == [proxy] and stat.S_IMODE(target.stat().st_mode) & 0o077 == 0):
+                return Result('ok', message='APT proxy already configured.')
         _write_proxy(proxy)
     except OSError:
         return Result('error', message='Could not write APT proxy configuration.', exit_code=1)
@@ -171,8 +180,17 @@ def _proxy_set(args, ctx):
 
 
 def _proxy_clear(args, ctx):
-    if not _plugin('Proxy_Settings/apt.py').get_proxy():
-        return Result('ok', message='APT proxy already disabled.')
+    plugin = _plugin('Proxy_Settings/apt.py')
+    target = Path(plugin.CONF)
+    try:
+        matches = _proxy_matches(target.read_text()) if target.is_file() else []
+        current = matches[-1] if matches else plugin.get_proxy()
+        if not current:
+            if len(matches) > 1:
+                _write_proxy('')
+            return Result('ok', message='APT proxy already disabled.')
+    except OSError:
+        return Result('error', message='Could not read APT proxy configuration.', exit_code=1)
     if not _confirm(args, ctx, 'Disable the APT proxy?'):
         return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
     try:

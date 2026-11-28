@@ -85,7 +85,20 @@ class Registry:
             text = self.help(prefix)
             return Result('error' if text.startswith('Unknown') else 'ok', message=text,
                           exit_code=2 if text.startswith('Unknown') else 0)
-        if argv[-1] in ('help', '?', '--help', '-h'):
+        trailing_help = argv[-1] in ('--help', '-h') and '--' not in argv[:-1]
+        if argv[-1] in ('help', '?'):
+            prefix = tuple(argv[:-1])
+            cmd = self.commands.get(prefix)
+            if cmd:
+                parser = Parser(prog='turnkey ' + ' '.join(prefix), add_help=False)
+                cmd.configure(parser)
+                try:
+                    parser.parse_args([argv[-1]])
+                except ParseError:
+                    trailing_help = True
+            elif not any(tuple(argv[:len(path)]) == path for path in self.commands):
+                trailing_help = True
+        if trailing_help:
             prefix = tuple(argv[:-1])
             if prefix in self.commands:
                 cmd = self.commands[prefix]

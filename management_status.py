@@ -66,8 +66,6 @@ def _network_snapshot():
             if not isinstance(entry, dict) or not isinstance(entry.get('ifname'), str):
                 continue
             name = entry['ifname']
-            if name.startswith(('lo', 'tap', 'br', 'natbr', 'tun', 'vmnet', 'veth', 'wmaster')) and name != default_nic:
-                continue
             v4, v6 = [], []
             for address in entry.get('addr_info', []):
                 if not isinstance(address, dict) or address.get('scope') != 'global':
@@ -86,8 +84,33 @@ def _network_snapshot():
             if v4 or v6:
                 candidates.append({'interface': name, 'ipv4': v4, 'ipv6': v6})
         candidates.sort(key=lambda entry: entry['interface'])
-        chosen = next((entry for entry in candidates if entry['interface'] == default_nic),
-                      candidates[0] if candidates else None)
+        chosen = next((entry for entry in candidates if entry['interface'] == default_nic), None)
+        if chosen is None:
+            for family in ('-4', '-6'):
+                try:
+                    result = subprocess.run(['ip', '-json', family, 'route', 'show', 'default'],
+                                            capture_output=True, text=True, timeout=2, check=True)
+                    routes = json.loads(result.stdout)
+                    if not isinstance(routes, list):
+                        continue
+                    routes = [route for route in routes if isinstance(route, dict)]
+                    routes.sort(key=lambda route: route.get('metric', 0)
+                                if isinstance(route.get('metric', 0), int) else 0)
+                    for route in routes:
+                        if route.get('type') in ('unreachable', 'blackhole', 'prohibit', 'throw'):
+                            continue
+                        device = route.get('dev')
+                        chosen = next((entry for entry in candidates
+                                       if isinstance(device, str) and entry['interface'] == device), None)
+                        if chosen:
+                            break
+                    if chosen:
+                        break
+                except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+                    continue
+        if chosen is None:
+            chosen = next((entry for entry in candidates if not entry['interface'].startswith(
+                ('lo', 'tap', 'br', 'natbr', 'tun', 'vmnet', 'veth', 'wmaster'))), None)
         if chosen is None:
             return {'state': 'unavailable', 'message': 'No configured network interface'}
         return dict(chosen, state='ok', address_source='local')

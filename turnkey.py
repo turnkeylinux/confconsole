@@ -79,6 +79,8 @@ def main(argv=None):
                 with diagnostics_only():
                     return registry.dispatch(words, context)
             return registry.dispatch(words, context)
+        except KeyboardInterrupt:
+            return Result('error', message='Command interrupted.', exit_code=130)
         except (Exception, SystemExit) as exc:
             return Result('error', message=f'Command failed: {exc}', exit_code=1)
     if args or not sys.stdin.isatty():

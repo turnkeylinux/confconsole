@@ -13,6 +13,9 @@ import management_registry as registry
 
 class StatusTests(unittest.TestCase):
     def setUp(self):
+        root = patch.object(status.os, 'geteuid', return_value=0)
+        root.start()
+        self.addCleanup(root.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -49,11 +52,17 @@ class StatusTests(unittest.TestCase):
         (dns / 'sub_apikey').write_text('hubdns2.' + self.device + '.' + 'X' * 43)
         (dns / 'fqdn').write_text('sample.tklapp.com\n')
         self.calls = []
+        self.routes = {'-4': [], '-6': []}
 
     def run_command(self, command, **kwargs):
         self.calls.append((command, kwargs))
         if command == ['ip', '-j', 'address', 'show']:
             return subprocess.CompletedProcess(command, 0, json.dumps(self.ip_data), '')
+        if command[:2] == ['ip', '-json']:
+            route = self.routes[command[2]]
+            if isinstance(route, Exception):
+                raise route
+            return subprocess.CompletedProcess(command, 0, json.dumps(route), '')
         if command == [status.HUB_HELPER, 'status', '--local', '--read-only', '--json']:
             return subprocess.CompletedProcess(command, 0, json.dumps(self.hub), '')
         self.fail('unexpected command: ' + repr(command))
@@ -97,6 +106,27 @@ class StatusTests(unittest.TestCase):
         self.assertNotIn('user:pass', text)
         self.assertNotIn('secret', text)
         self.assertNotIn('tab=ok', text)
+
+    def test_route_selection_and_fallback(self):
+        self.ip_data.extend([
+            {'ifname': 'docker0', 'addr_info': [{'local': '172.17.0.1', 'scope': 'global', 'prefixlen': 16}]},
+            {'ifname': 'br0', 'addr_info': [{'local': '10.0.0.1', 'scope': 'global', 'prefixlen': 24}]},
+        ])
+        cases = [
+            ('missing', {'-4': [{'dev': 'eth0'}]}, 'eth0'),
+            ('docker0', {'-4': [{'dev': 'eth0'}]}, 'docker0'),
+            ('missing', {'-4': [{'dev': 'br0'}]}, 'br0'),
+            ('missing', {'-4': [{'dev': 'docker0', 'metric': 100}, {'dev': 'eth0', 'metric': 10}]}, 'eth0'),
+            ('missing', {'-4': [{'dev': 'missing'}]}, 'docker0'),
+            ('missing', {'-6': [{'dev': 'eth1'}]}, 'eth1'),
+            ('missing', {'-4': [{'dev': 'br0', 'type': 'blackhole'}]}, 'docker0'),
+            ('missing', {'-4': FileNotFoundError(), '-6': subprocess.TimeoutExpired('ip', 2)}, 'docker0'),
+            ('missing', {'-4': {'bad': 'route'}, '-6': [None, {'dev': []}]}, 'docker0'),
+        ]
+        for configured, routes, expected in cases:
+            with self.subTest(configured=configured, routes=routes):
+                self.routes = {'-4': [], '-6': [], **routes}
+                self.assertEqual(self.snapshot(configured).data['network']['interface'], expected)
 
     def test_disabled_security_contact_and_dns_device_mismatch(self):
         self.paths['FORWARD_DISABLED'].touch()
