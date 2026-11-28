@@ -14,6 +14,7 @@ class NetworkCommandTests(unittest.TestCase):
         network.register(self.registry)
         self.context = Context(io.StringIO(), io.StringIO(), io.StringIO())
         self.backend = types.SimpleNamespace(set_dhcp=Mock(return_value=None),
+                                             get_ifmethod=Mock(return_value=None),
                                              set_static=Mock(return_value=None),
                                              unconfigure_if=Mock(return_value=None))
         self.modules = patch.dict('sys.modules', {'ifutil': self.backend})
@@ -65,3 +66,16 @@ class NetworkCommandTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class NetworkBridgeTests(unittest.TestCase):
+    def test_configured_bridge_includes_bridge_and_excludes_members(self):
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'br0' / 'brif').mkdir(parents=True)
+            (root / 'br0' / 'brif' / 'eth0').touch()
+            (root / 'eth0').mkdir()
+            (root / 'eth1').mkdir()
+            with patch.object(network, 'INTERFACES', root), patch.object(network, '_configuration', return_value=types.SimpleNamespace(default_nic='br0')):
+                self.assertEqual(['br0', 'eth1'], network._names())

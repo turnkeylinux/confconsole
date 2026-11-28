@@ -21,8 +21,16 @@ def _configuration():
 
 
 def _names():
-    return sorted(p.name for p in INTERFACES.iterdir()
-                  if not p.name.startswith(('lo', 'tap', 'br', 'natbr', 'tun', 'vmnet', 'veth', 'wmaster')))
+    config = _configuration()
+    default = config.default_nic
+    names = {p.name for p in INTERFACES.iterdir()
+             if not p.name.startswith(('lo', 'tap', 'br', 'natbr', 'tun', 'vmnet', 'veth', 'wmaster'))}
+    if default and default.startswith('br') and (INTERFACES / default).exists():
+        names.add(default)
+        bridge_members = INTERFACES / default / 'brif'
+        if bridge_members.is_dir():
+            names.difference_update(p.name for p in bridge_members.iterdir())
+    return sorted(names)
 
 
 def _interface(name):
@@ -58,11 +66,15 @@ def _static(p):
 
 
 def _list(args, ctx):
+    if not _configuration().networking:
+        return Result('unavailable', message='Network configuration is disabled on this server.', exit_code=3)
     return Result('ok', data={'interfaces': _names()})
 
 
 def _show(args, ctx):
     import ifutil
+    if not _configuration().networking:
+        return Result('unavailable', message='Network configuration is disabled on this server.', exit_code=3)
     name = _interface(args.interface)
     addr, mask, gateway, dns = ifutil.get_ipconf(name, True)
     ipv6, prefix = ifutil.get_ipv6conf(name)
@@ -90,6 +102,13 @@ def _apply(method):
             except ValueError as exc:
                 return Result('error', message=str(exc), exit_code=2)
             values = (args.address, args.netmask, args.gateway, addresses)
+        current_method = ifutil.get_ifmethod(name)
+        if (method == 'dhcp' and current_method == 'dhcp') or (method == 'clear' and current_method == 'manual'):
+            return Result('ok', message='Network configuration already selected.')
+        if method == 'static' and current_method == 'static':
+            current_addr, current_mask, current_gateway, current_dns = ifutil.get_ipconf(name, True)
+            if (current_addr, current_mask, current_gateway or '', current_dns) == values:
+                return Result('ok', message='Network configuration already selected.')
         if not _confirm(args, ctx, f'Changing {name}'):
             return Result('error', message='Network change cancelled or requires --yes.', exit_code=2)
         fn = {'dhcp': ifutil.set_dhcp, 'static': ifutil.set_static, 'clear': ifutil.unconfigure_if}[method]
@@ -103,6 +122,11 @@ def _default(args, ctx):
     if not config.networking:
         return Result('unavailable', message='Network configuration is disabled on this server.', exit_code=3)
     name = _interface(args.interface)
+    if name == config.default_nic:
+        return Result('ok', message='Displayed interface already selected.')
+    import ifutil
+    if name not in _names() or ifutil.get_ipconf(name)[0] is None:
+        return Result('error', message='Select a configured interface.', exit_code=2)
     if not _confirm(args, ctx, f'Changing displayed interface to {name}'):
         return Result('error', message='Change cancelled or requires --yes.', exit_code=2)
     config.set_default_nic(name)

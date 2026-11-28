@@ -2,11 +2,22 @@
 from pathlib import Path
 import os
 import stat
+import tempfile
+import termios
 import subprocess
 import importlib.util
 import re
 from urllib.parse import urlsplit, urlunsplit
 from management_registry import Command, Result
+
+LOCALE_FILE = Path('/etc/default/locale')
+KEYBOARD_FILE = Path('/etc/default/keyboard')
+TIMEZONE_FILE = Path('/etc/timezone')
+ZONEINFO = Path('/usr/share/zoneinfo')
+HOSTNAME_FILE = Path('/etc/hostname')
+HOSTS_FILE = Path('/etc/hosts')
+POSTFIX_FILE = Path('/etc/postfix/main.cf')
+INTERFACES_FILE = Path('/etc/network/interfaces')
 
 
 def _yes(p):
@@ -55,7 +66,10 @@ def _auto_set(args, ctx):
     if not path.is_file():
         return Result('unavailable', message='Confconsole autostart file is missing.', exit_code=3)
     mode = stat.S_IMODE(path.stat().st_mode)
-    os.chmod(path, mode | 0o111 if args.state == 'enable' else mode & ~0o111)
+    new_mode = mode | 0o111 if args.state == 'enable' else mode & ~0o111
+    if mode == new_mode:
+        return Result('ok', message='Confconsole autostart already configured.')
+    os.chmod(path, new_mode)
     return Result('ok', message='Confconsole autostart updated.')
 
 
@@ -85,9 +99,54 @@ def _proxy_show(args, ctx):
     return Result('ok', data={'configured': True, 'url': safe})
 
 
-def _proxy_set(args, ctx):
-    proxy = ctx.stdin.readline(4097).rstrip('\n')
+def _read_proxy(ctx):
+    if not ctx.stdin.isatty():
+        return ctx.stdin.readline(4097).rstrip('\n')
+    print('APT proxy URL: ', end='', file=ctx.stderr, flush=True)
     try:
+        fd = ctx.stdin.fileno()
+        original = termios.tcgetattr(fd)
+        hidden = original[:]
+        hidden[3] &= ~termios.ECHO
+        termios.tcsetattr(fd, termios.TCSANOW, hidden)
+    except (AttributeError, OSError, termios.error):
+        raise ValueError('Cannot securely read proxy URL from terminal.')
+    try:
+        return ctx.stdin.readline(4097).rstrip('\n')
+    finally:
+        termios.tcsetattr(fd, termios.TCSANOW, original)
+        print(file=ctx.stderr)
+
+
+def _write_proxy(proxy):
+    module = _plugin('Proxy_Settings/apt.py')
+    target = Path(module.CONF)
+    if target.is_symlink():
+        raise OSError('Proxy configuration is a symlink')
+    text = target.read_text() if target.exists() else ''
+    line = 'Acquire::http::Proxy "' + proxy + '";'
+    pattern = r'^Acquire::http::Proxy "[^\n]*";'
+    if re.search(pattern, text, re.M):
+        text = re.sub(pattern, lambda _: line, text, count=1, flags=re.M)
+    else:
+        text += ('\n' if text and not text.endswith('\n') else '') + line + '\n'
+    fd, filename = tempfile.mkstemp(prefix='.turnkey-proxy-', dir=target.parent, text=True)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'w') as output:
+            fd = -1
+            output.write(text)
+        os.replace(filename, target)
+    finally:
+        if fd != -1:
+            os.close(fd)
+        if os.path.exists(filename):
+            os.unlink(filename)
+
+
+def _proxy_set(args, ctx):
+    try:
+        proxy = _read_proxy(ctx)
         parsed = urlsplit(proxy)
         if (not proxy or len(proxy) > 4096 or re.search(r'[\x00-\x20"\\]', proxy)
                 or parsed.scheme not in ('http', 'https') or not parsed.hostname
@@ -95,15 +154,28 @@ def _proxy_set(args, ctx):
             raise ValueError()
         parsed.port
     except ValueError:
-        return Result('error', message='Invalid proxy URL on standard input.', exit_code=2)
-    _plugin('Proxy_Settings/apt.py').set_proxy(proxy)
+        return Result('error', message='Invalid proxy URL or secure input unavailable.', exit_code=2)
+    plugin = _plugin('Proxy_Settings/apt.py')
+    target = Path(plugin.CONF)
+    if (plugin.get_proxy() == proxy and target.is_file() and not target.is_symlink()
+            and stat.S_IMODE(target.stat().st_mode) & 0o077 == 0):
+        return Result('ok', message='APT proxy already configured.')
+    try:
+        _write_proxy(proxy)
+    except OSError:
+        return Result('error', message='Could not write APT proxy configuration.', exit_code=1)
     return Result('ok', message='APT proxy updated.')
 
 
 def _proxy_clear(args, ctx):
+    if not _plugin('Proxy_Settings/apt.py').get_proxy():
+        return Result('ok', message='APT proxy already disabled.')
     if not _confirm(args, ctx, 'Disable the APT proxy?'):
         return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
-    _plugin('Proxy_Settings/apt.py').set_proxy('')
+    try:
+        _write_proxy('')
+    except OSError:
+        return Result('error', message='Could not write APT proxy configuration.', exit_code=1)
     return Result('ok', message='APT proxy disabled.')
 
 
@@ -132,7 +204,7 @@ def _strategy_set(args, ctx):
 
 
 def _locale_show(args, ctx):
-    path = Path('/etc/default/locale')
+    path = LOCALE_FILE
     if not path.is_file():
         return Result('unavailable', message='Locale configuration is unavailable.', exit_code=3)
     return Result('ok', data={'configuration': path.read_text()})
@@ -142,6 +214,10 @@ def _locale_set(args, ctx):
     locale = args.locale
     if not re.fullmatch(r'[A-Za-z0-9_.@-]{1,100}', locale):
         return Result('error', message='Invalid locale.', exit_code=2)
+    if LOCALE_FILE.is_file():
+        entries = dict(re.findall(r'^(LANG|LANGUAGE|LC_ALL)=[\"\']?([^\"\'\s]+)', LOCALE_FILE.read_text(), re.M))
+        if all(entries.get(key) == locale for key in ('LANG', 'LANGUAGE', 'LC_ALL')):
+            return Result('ok', message='Locale already configured.')
     if not _confirm(args, ctx, 'Change system locale?'):
         return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
     for command in (['locale-gen', locale], ['update-locale', f'LANG={locale}', f'LANGUAGE={locale}', f'LC_ALL={locale}'],
@@ -159,7 +235,7 @@ def _locale_args(p):
 
 def _timezone_show(args, ctx):
     try:
-        value = Path('/etc/timezone').read_text().strip()
+        value = TIMEZONE_FILE.read_text().strip()
     except FileNotFoundError:
         return Result('unavailable', message='Time zone is unavailable.', exit_code=3)
     return Result('ok', data={'timezone': value})
@@ -167,13 +243,15 @@ def _timezone_show(args, ctx):
 
 def _timezone_set(args, ctx):
     name = args.timezone
-    root = Path('/usr/share/zoneinfo').resolve()
+    root = ZONEINFO.resolve()
     path = (root / name).resolve()
     if not name or path == root or not path.is_relative_to(root) or not path.is_file():
         return Result('error', message='Invalid time zone.', exit_code=2)
+    if TIMEZONE_FILE.is_file() and TIMEZONE_FILE.read_text().strip() == name:
+        return Result('ok', message='Time zone already configured.')
     if not _confirm(args, ctx, 'Change system time zone?'):
         return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
-    Path('/etc/timezone').write_text(name + '\n')
+    TIMEZONE_FILE.write_text(name + '\n')
     proc = subprocess.run(['dpkg-reconfigure', '-f', 'noninteractive', 'tzdata'], stdout=ctx.stderr, stderr=ctx.stderr, check=False)
     if proc.returncode:
         return Result('error', message='Time zone configuration failed; check /etc/timezone.', exit_code=1)
@@ -213,7 +291,7 @@ def _mail_args(p):
 
 
 def _keyboard_show(args, ctx):
-    path = Path('/etc/default/keyboard')
+    path = KEYBOARD_FILE
     if not path.is_file():
         return Result('unavailable', message='Keyboard configuration is unavailable.', exit_code=3)
     return Result('ok', data={'configuration': path.read_text()})
@@ -222,19 +300,77 @@ def _keyboard_show(args, ctx):
 def _keyboard_args(p):
     p.add_argument('layout')
     p.add_argument('--variant', default='')
+    p.add_argument('--install-missing', action='store_true', help='Allow installing required keyboard packages')
     _yes(p)
 
 
+def _keyboard_values():
+    path = KEYBOARD_FILE
+    if not path.is_file():
+        return None
+    values = {}
+    for line in path.read_text().splitlines():
+        match = re.fullmatch(r'(XKBLAYOUT|XKBVARIANT)="([A-Za-z0-9_+,-]*)"', line.strip())
+        if match:
+            values[match.group(1)] = match.group(2)
+    return values
+
+
+def _valid_keyboard(layout, variant):
+    section = ''
+    layouts = set()
+    variants = set()
+    for line in Path('/usr/share/X11/xkb/rules/base.lst').read_text().splitlines():
+        if line.startswith('! '):
+            section = line[2:].strip()
+        elif section == 'layout':
+            parts = line.split()
+            if parts:
+                layouts.add(parts[0])
+        elif section == 'variant':
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].endswith(':'):
+                variants.add((parts[1][:-1], parts[0]))
+    return layout in layouts and (not variant or (layout, variant) in variants)
+
+
 def _keyboard_set(args, ctx):
-    if not re.fullmatch(r'[A-Za-z0-9_,+-]{1,64}', args.layout) or (args.variant and not re.fullmatch(r'[A-Za-z0-9_,+-]{1,64}', args.variant)):
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.layout) or (args.variant and not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', args.variant)):
         return Result('error', message='Invalid keyboard layout or variant.', exit_code=2)
+    values = _keyboard_values()
+    if values and values.get('XKBLAYOUT') == args.layout and values.get('XKBVARIANT', '') == args.variant:
+        return Result('ok', message='Keyboard already configured.')
+    missing = []
+    for package in ('console-setup', 'keyboard-configuration'):
+        probe = subprocess.run(['dpkg-query', '-W', '-f=${db:Status-Status}', package], capture_output=True, text=True, check=False)
+        if probe.returncode or probe.stdout != 'installed':
+            missing.append(package)
+    if missing:
+        if not args.install_missing:
+            return Result('unavailable', message='Install required packages: ' + ', '.join(missing) + '; pass --install-missing to install.', exit_code=3)
+        if not _confirm(args, ctx, 'Install ' + ', '.join(missing) + '?'):
+            return Result('error', message='Installation cancelled or requires --yes.', exit_code=2)
+        result = subprocess.run(['apt-get', '-y', 'install', *missing], stdout=ctx.stderr, stderr=ctx.stderr, check=False)
+        if result.returncode:
+            return Result('error', message='Keyboard package installation failed.', exit_code=1)
+    try:
+        if not _valid_keyboard(args.layout, args.variant):
+            return Result('error', message='Unknown keyboard layout or variant.', exit_code=2)
+    except OSError:
+        return Result('unavailable', message='Keyboard layout database is unavailable.', exit_code=3)
     if not _confirm(args, ctx, 'Change keyboard configuration?'):
         return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
-    content = ('keyboard-configuration keyboard-configuration/layoutcode string ' + args.layout + '\n' +
-               'keyboard-configuration keyboard-configuration/variantcode string ' + args.variant + '\n')
-    run = subprocess.run(['debconf-set-selections'], input=content, text=True, stdout=ctx.stderr, stderr=ctx.stderr, check=False)
-    if run.returncode:
-        return Result('error', message='Could not select keyboard settings.', exit_code=1)
+    keyboard = KEYBOARD_FILE
+    try:
+        old_config = keyboard.read_text()
+        updated = old_config
+        for key, value in (('XKBLAYOUT', args.layout), ('XKBVARIANT', args.variant)):
+            updated, count = re.subn(r'^' + key + r'=.*$', key + '="' + value + '"', updated, count=1, flags=re.M)
+            if not count:
+                updated += ('\n' if updated and not updated.endswith('\n') else '') + key + '="' + value + '"\n'
+        keyboard.write_text(updated)
+    except OSError:
+        return Result('error', message='Could not write keyboard configuration.', exit_code=1)
     env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
     for command in (['dpkg-reconfigure', '-f', 'noninteractive', 'keyboard-configuration'],
                     ['udevadm', 'trigger', '--subsystem-match=input', '--action=change'],
@@ -242,6 +378,9 @@ def _keyboard_set(args, ctx):
         run = subprocess.run(command, env=env, stdout=ctx.stderr, stderr=ctx.stderr, check=False)
         if run.returncode:
             return Result('error', message='Keyboard configuration failed at ' + command[0], exit_code=1)
+    values = _keyboard_values()
+    if not values or values.get('XKBLAYOUT') != args.layout or values.get('XKBVARIANT', '') != args.variant:
+        return Result('error', message='Keyboard tool did not apply the requested layout; inspect /etc/default/keyboard.', exit_code=1)
     return Result('ok', message='Keyboard updated.')
 
 
@@ -260,26 +399,41 @@ def _hostname_set(args, ctx):
     name = args.hostname
     if len(name) > 253 or any(not re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', part) for part in name.split('.')):
         return Result('error', message='Invalid hostname.', exit_code=2)
+    import socket
+    short = name.split('.')[0]
+    try:
+        old_hostname = HOSTNAME_FILE.read_text()
+        old_hosts = HOSTS_FILE.read_text()
+        old_postfix = POSTFIX_FILE.read_text() if POSTFIX_FILE.exists() else None
+        old_interfaces = INTERFACES_FILE.read_text() if INTERFACES_FILE.exists() else None
+    except OSError:
+        return Result('error', message='Could not read hostname configuration.', exit_code=1)
+    mapping = short if short == name else short + ' ' + name
+    hosts, count = re.subn(r'^127\.0\.1\.1(?:[ \t]+.*)?$', '127.0.1.1 ' + mapping, old_hosts, count=1, flags=re.M)
+    if not count:
+        hosts += ('\n' if hosts and not hosts.endswith('\n') else '') + '127.0.1.1 ' + mapping + '\n'
+    postfix = old_postfix
+    if postfix is not None:
+        postfix, count = re.subn(r'^[ \t]*myhostname[ \t]*=.*$', 'myhostname = ' + name, postfix, count=1, flags=re.M)
+        if not count:
+            postfix += ('\n' if postfix and not postfix.endswith('\n') else '') + 'myhostname = ' + name + '\n'
+    interfaces = (re.sub(r'^([ \t]*)hostname[ \t]+.*$', lambda m: m.group(1) + 'hostname ' + name,
+                         old_interfaces, flags=re.M) if old_interfaces is not None else None)
+    if (socket.gethostname() == name and old_hostname == short + '\n' and hosts == old_hosts
+            and postfix == old_postfix and interfaces == old_interfaces and not args.restart_network):
+        return Result('ok', message='Hostname already configured.')
     if not _confirm(args, ctx, 'Change hostname and related configuration?'):
         return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
-    short = name.split('.')[0]
-    hosts = Path('/etc/hosts')
-    postfix = Path('/etc/postfix/main.cf')
-    interfaces = Path('/etc/network/interfaces')
     try:
-        hosts_text = hosts.read_text()
-        postfix_text = postfix.read_text() if postfix.exists() else None
-        interfaces_text = interfaces.read_text() if interfaces.exists() else None
         process = subprocess.run(['hostname', name], stdout=ctx.stderr, stderr=ctx.stderr, check=False)
         if process.returncode:
             return Result('error', message='Could not set the runtime hostname.', exit_code=1)
-        Path('/etc/hostname').write_text(short + '\n')
-        mapping = short if short == name else short + ' ' + name
-        hosts.write_text(re.sub(r'^127\.0\.1\.1 .*', '127.0.1.1 ' + mapping, hosts_text, flags=re.M))
-        if postfix_text is not None:
-            postfix.write_text(re.sub(r'^myhostname\s*=.*', 'myhostname = ' + name, postfix_text, flags=re.M))
-        if interfaces_text is not None:
-            interfaces.write_text(re.sub(r'hostname .*', 'hostname ' + name, interfaces_text))
+        HOSTNAME_FILE.write_text(short + '\n')
+        HOSTS_FILE.write_text(hosts)
+        if postfix is not None:
+            POSTFIX_FILE.write_text(postfix)
+        if interfaces is not None:
+            INTERFACES_FILE.write_text(interfaces)
         if args.restart_network:
             for cmd in (['systemctl', 'restart', 'networking'], ['postfix', 'reload']):
                 result = subprocess.run(cmd, stdout=ctx.stderr, stderr=ctx.stderr, check=False)

@@ -41,13 +41,14 @@ class SystemTests(unittest.TestCase):
     def test_proxy_secret_is_read_from_stdin_and_redacted(self):
         from unittest.mock import Mock
         plugin = Mock()
-        plugin.get_proxy.return_value = 'http://user:secret@proxy.example:8080'
+        plugin.get_proxy.side_effect = ['', 'http://user:secret@proxy.example:8080']
+        plugin.CONF = '/nonexistent/apt-proxy'
         self.context.stdin = io.StringIO('http://user:secret@proxy.example:8080\n')
-        with patch.object(system, '_plugin', return_value=plugin):
+        with patch.object(system, '_plugin', return_value=plugin), patch.object(system, '_write_proxy') as write:
             result = self.registry.dispatch(['network', 'proxy', 'set'], self.context)
             self.assertEqual(0, result.exit_code)
             self.assertNotIn('secret', str(result))
-            plugin.set_proxy.assert_called_once_with('http://user:secret@proxy.example:8080')
+            write.assert_called_once_with('http://user:secret@proxy.example:8080')
             shown = self.registry.dispatch(['network', 'proxy', 'show'], self.context)
             self.assertEqual('http://proxy.example:8080', shown.data['url'])
             self.assertNotIn('secret', str(shown))
@@ -69,11 +70,160 @@ class SystemTests(unittest.TestCase):
         with patch.object(system.subprocess, 'run') as run:
             run.return_value.returncode = 1
             result = self.registry.dispatch(['system', 'keyboard', 'set', 'us', '--yes'], self.context)
-            self.assertEqual(1, result.exit_code)
-            self.assertEqual(1, run.call_count)
+            self.assertEqual(3, result.exit_code)
+            self.assertEqual(2, run.call_count)
 
     def test_invalid_hostname_never_calls_hostname(self):
         with patch.object(system.subprocess, 'run') as run:
             result = self.registry.dispatch(['system', 'hostname', 'set', 'bad/name', '--yes'], self.context)
             self.assertEqual(2, result.exit_code)
             run.assert_not_called()
+
+    def test_proxy_file_is_private_and_preserves_other_apt_directives(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'proxy'
+            path.write_text('Acquire::Retries "3";\nAcquire::http::Proxy "http://old";\n')
+            path.chmod(0o644)
+            with patch.object(system, '_plugin', return_value=SimpleNamespace(CONF=str(path))):
+                system._write_proxy('http://user:secret@proxy.example:8080')
+            self.assertEqual(0o600, path.stat().st_mode & 0o777)
+            self.assertIn('Acquire::Retries "3";', path.read_text())
+            self.assertIn('user:secret@proxy.example:8080', path.read_text())
+
+    def test_proxy_tty_input_does_not_echo(self):
+        import os, pty, select, time
+        pid, fd = pty.fork()
+        if pid == 0:
+            import sys
+            ctx = Context(sys.stdin, sys.stdout, sys.stderr)
+            try:
+                value = system._read_proxy(ctx)
+                print('received' if value == 'http://u:secret@example.org' else 'bad', flush=True)
+                os._exit(0)
+            except Exception:
+                os._exit(1)
+        transcript = b''
+        try:
+            deadline = time.monotonic() + 5
+            while b'APT proxy URL:' not in transcript and time.monotonic() < deadline:
+                if select.select([fd], [], [], 0.2)[0]:
+                    transcript += os.read(fd, 4096)
+            self.assertIn(b'APT proxy URL:', transcript)
+            os.write(fd, b'http://u:secret@example.org\n')
+            while time.monotonic() < deadline:
+                if select.select([fd], [], [], 0.2)[0]:
+                    try:
+                        transcript += os.read(fd, 4096)
+                    except OSError:
+                        break
+                done, status = os.waitpid(pid, os.WNOHANG)
+                if done:
+                    self.assertEqual(0, os.waitstatus_to_exitcode(status))
+                    pid = 0
+                    break
+            self.assertIn(b'received', transcript)
+            self.assertNotIn(b'secret', transcript)
+        finally:
+            if pid:
+                os.kill(pid, 9)
+                os.waitpid(pid, 0)
+            os.close(fd)
+
+    def test_hostname_appends_missing_mapping_and_reports_restart_failure(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            host = base / 'hostname'; hosts = base / 'hosts'; postfix = base / 'postfix'; interfaces = base / 'interfaces'
+            host.write_text('old\n')
+            hosts.write_text('127.0.0.1 localhost\n')
+            postfix.write_text('myhostname\t= old\n')
+            interfaces.write_text('  hostname old\n')
+            with patch.object(system, 'HOSTNAME_FILE', host), patch.object(system, 'HOSTS_FILE', hosts), \
+                 patch.object(system, 'POSTFIX_FILE', postfix), patch.object(system, 'INTERFACES_FILE', interfaces), \
+                 patch('socket.gethostname', return_value='old'), \
+                 patch.object(system.subprocess, 'run', side_effect=[SimpleNamespace(returncode=0), SimpleNamespace(returncode=1)]):
+                result = self.registry.dispatch(['system', 'hostname', 'set', 'test.example', '--restart-network', '--yes'], self.context)
+            self.assertEqual(1, result.exit_code)
+            self.assertIn('127.0.1.1 test test.example', hosts.read_text())
+            self.assertIn('myhostname = test.example', postfix.read_text())
+            self.assertIn('  hostname test.example', interfaces.read_text())
+
+    def test_timezone_success_and_failed_apply(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory); zones = base / 'zones'; zones.mkdir(); (zones / 'UTC').write_text('data')
+            path = base / 'timezone'; path.write_text('old\n')
+            with patch.object(system, 'ZONEINFO', zones), patch.object(system, 'TIMEZONE_FILE', path), \
+                 patch.object(system.subprocess, 'run', return_value=SimpleNamespace(returncode=0)):
+                self.assertEqual(0, self.registry.dispatch(['system', 'timezone', 'set', 'UTC', '--yes'], self.context).exit_code)
+            self.assertEqual('UTC\n', path.read_text())
+            path.write_text('old\n')
+            with patch.object(system, 'ZONEINFO', zones), patch.object(system, 'TIMEZONE_FILE', path), \
+                 patch.object(system.subprocess, 'run', return_value=SimpleNamespace(returncode=1)):
+                self.assertEqual(1, self.registry.dispatch(['system', 'timezone', 'set', 'UTC', '--yes'], self.context).exit_code)
+
+    def test_locale_stops_on_failed_command(self):
+        from types import SimpleNamespace
+        with patch.object(system.subprocess, 'run', side_effect=[SimpleNamespace(returncode=0), SimpleNamespace(returncode=1)]) as run:
+            result = self.registry.dispatch(['system', 'locale', 'set', 'en_US.UTF-8', '--yes'], self.context)
+        self.assertEqual(1, result.exit_code)
+        self.assertEqual(2, run.call_count)
+
+    def test_apt_reads_private_proxy_configuration(self):
+        import shutil
+        from types import SimpleNamespace
+        if not shutil.which('apt-config'):
+            self.skipTest('apt-config unavailable')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'proxy'
+            with patch.object(system, '_plugin', return_value=SimpleNamespace(CONF=str(path))):
+                system._write_proxy('http://user:secret@proxy.example:8080')
+            output = system.subprocess.run(['apt-config', '-c', str(path), 'dump'], capture_output=True, text=True, check=True).stdout
+            self.assertIn('proxy.example:8080', output)
+            self.assertEqual(0o600, path.stat().st_mode & 0o777)
+
+    def test_keyboard_install_requires_explicit_opt_in(self):
+        from types import SimpleNamespace
+        def run(cmd, **kwargs):
+            if cmd[0] == 'dpkg-query':
+                return SimpleNamespace(returncode=1, stdout='')
+            self.fail('No installation should run')
+        with patch.object(system, '_keyboard_values', return_value=None), patch.object(system.subprocess, 'run', side_effect=run):
+            result = self.registry.dispatch(['system', 'keyboard', 'set', 'us', '--yes'], self.context)
+        self.assertEqual(3, result.exit_code)
+        self.assertIn('--install-missing', result.message)
+
+    def test_keyboard_success_checks_resultant_configuration(self):
+        from types import SimpleNamespace
+        def run(cmd, **kwargs):
+            return SimpleNamespace(returncode=0, stdout='installed' if cmd[0] == 'dpkg-query' else '')
+        with tempfile.TemporaryDirectory() as directory:
+            keyboard = Path(directory) / 'keyboard'; keyboard.write_text('XKBLAYOUT="de"\nXKBVARIANT=""\n')
+            with patch.object(system, 'KEYBOARD_FILE', keyboard), patch.object(system, '_valid_keyboard', return_value=True), patch.object(system.subprocess, 'run', side_effect=run):
+                result = self.registry.dispatch(['system', 'keyboard', 'set', 'us', '--variant', 'intl', '--yes'], self.context)
+            self.assertIn('XKBVARIANT="intl"', keyboard.read_text())
+        self.assertEqual(0, result.exit_code)
+
+    def test_keyboard_rejects_backend_success_without_applied_layout(self):
+        from types import SimpleNamespace
+        def run(cmd, **kwargs):
+            return SimpleNamespace(returncode=0, stdout='installed' if cmd[0] == 'dpkg-query' else '')
+        with tempfile.TemporaryDirectory() as directory:
+            keyboard = Path(directory) / 'keyboard'; keyboard.write_text('XKBLAYOUT="de"\n')
+            with patch.object(system, 'KEYBOARD_FILE', keyboard), patch.object(system, '_keyboard_values', return_value={'XKBLAYOUT': 'de'}), \
+                 patch.object(system, '_valid_keyboard', return_value=True), patch.object(system.subprocess, 'run', side_effect=run):
+                result = self.registry.dispatch(['system', 'keyboard', 'set', 'us', '--yes'], self.context)
+        self.assertEqual(1, result.exit_code)
+
+    def test_rootmail_custom_alias_and_success_through_cli(self):
+        import sys, types
+        from unittest.mock import Mock
+        rootmail = Mock()
+        rootmail.status.return_value = {'state': 'custom'}
+        with patch.dict(sys.modules, {'libinithooks': types.SimpleNamespace(rootmail=rootmail)}):
+            self.assertEqual(3, self.registry.dispatch(['system', 'mail-forwarding', 'set', 'enable', '--yes'], self.context).exit_code)
+            rootmail.set_forwarding.assert_not_called()
+            rootmail.status.return_value = {'state': 'disabled', 'address': 'admin@example.org'}
+            self.assertEqual(0, self.registry.dispatch(['system', 'mail-forwarding', 'set', 'enable', '--yes'], self.context).exit_code)
+            rootmail.set_forwarding.assert_called_once_with(True)
