@@ -8,6 +8,8 @@ import shlex
 import sys
 from management_registry import Context, Registry, Result, load_extensions
 import management_status
+import management_network
+import management_system
 
 EXTENSIONS = Path('/usr/lib/confconsole/management-extensions')
 
@@ -51,6 +53,8 @@ def main(argv=None):
         args.pop(0)
     registry = Registry()
     management_status.register(registry)
+    management_network.register(registry)
+    management_system.register(registry)
     try:
         with diagnostics_only():
             load_extensions(registry, EXTENSIONS)

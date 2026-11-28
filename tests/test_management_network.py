@@ -1,0 +1,67 @@
+"""Network commands validate before touching the ifutil backend."""
+import io
+import types
+import unittest
+from unittest.mock import Mock, patch
+
+import management_network as network
+from management_registry import Context, Registry
+
+
+class NetworkCommandTests(unittest.TestCase):
+    def setUp(self):
+        self.registry = Registry()
+        network.register(self.registry)
+        self.context = Context(io.StringIO(), io.StringIO(), io.StringIO())
+        self.backend = types.SimpleNamespace(set_dhcp=Mock(return_value=None),
+                                             set_static=Mock(return_value=None),
+                                             unconfigure_if=Mock(return_value=None))
+        self.modules = patch.dict('sys.modules', {'ifutil': self.backend})
+        self.modules.start()
+        self.addCleanup(self.modules.stop)
+        self.config = patch.object(network, '_configuration', return_value=types.SimpleNamespace(networking=True))
+        self.config.start()
+        self.addCleanup(self.config.stop)
+        self.name = patch.object(network, '_interface', side_effect=lambda name: name)
+        self.name.start()
+        self.addCleanup(self.name.stop)
+
+    def run_command(self, *args):
+        return self.registry.dispatch(['network', 'interface', *args], self.context)
+
+    def test_dhcp_requires_explicit_confirmation(self):
+        result = self.run_command('dhcp', 'eth0')
+        self.assertNotEqual(0, result.exit_code)
+        self.backend.set_dhcp.assert_not_called()
+        self.assertEqual(0, self.run_command('dhcp', 'eth0', '--yes').exit_code)
+        self.backend.set_dhcp.assert_called_once_with('eth0')
+
+    def test_invalid_static_and_dns_are_rejected_before_backend(self):
+        for extra in [('--netmask', '255.0.255.0'), ('--netmask', '255.255.255.0', '--gateway', '10.0.0.1'),
+                      ('--netmask', '255.255.255.0', '--dns', '::1', '--dns', '::1')]:
+            result = self.run_command('static', 'eth0', '--address', '192.0.2.1', *extra, '--yes')
+            self.assertNotEqual(0, result.exit_code)
+        self.backend.set_static.assert_not_called()
+
+    def test_static_forwards_ipv6_dns_and_reports_failure(self):
+        self.backend.set_static.return_value = 'apply failed'
+        result = self.run_command('static', 'eth0', '--address', '192.0.2.1', '--netmask', '255.255.255.0',
+                                  '--dns', '2001:db8::1', '--yes')
+        self.assertEqual(1, result.exit_code)
+        self.backend.set_static.assert_called_once_with('eth0', '192.0.2.1', '255.255.255.0', '', ['2001:db8::1'])
+
+    def test_disabled_network_is_unavailable(self):
+        with patch.object(network, '_configuration', return_value=types.SimpleNamespace(networking=False)):
+            result = self.run_command('clear', 'eth0', '--yes')
+        self.assertEqual('unavailable', result.status)
+        self.backend.unconfigure_if.assert_not_called()
+
+    def test_console_confirmation(self):
+        self.context.interactive = True
+        self.context.stdin = io.StringIO('yes\n')
+        self.assertEqual(0, self.run_command('clear', 'eth0').exit_code)
+        self.backend.unconfigure_if.assert_called_once_with('eth0')
+
+
+if __name__ == '__main__':
+    unittest.main()
