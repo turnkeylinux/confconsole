@@ -1,6 +1,7 @@
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -22,6 +23,37 @@ class NetworkApplyTests(unittest.TestCase):
         failure = subprocess.CompletedProcess([], 1, '', 'recovery error')
         with patch.object(ifutil.subprocess, 'run', return_value=failure):
             self.assertEqual(ifutil.ifup('eth0', force=True), 'recovery error')
+
+    def test_clear_accepts_successful_ifdown_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'interfaces'
+            config.write_text('# UNCONFIGURED INTERFACES\nauto eth0\niface eth0 inet dhcp\n')
+            result = subprocess.CompletedProcess([], 0, '', 'sending signal ALRM\nwaiting for pid to exit\n')
+            with patch.object(ifutil.NetworkInterfaces, 'CONF_FILE', str(config)), \
+                 patch.object(ifutil.subprocess, 'run', return_value=result), \
+                 patch.object(ifutil.subprocess, 'check_output') as flush, \
+                 patch.object(ifutil, 'ifup') as up:
+                self.assertIsNone(ifutil.unconfigure_if('eth0'))
+            self.assertIn('iface eth0 inet manual', config.read_text())
+            flush.assert_called_once_with(['/usr/sbin/ip', 'addr', 'flush', 'dev', 'eth0'])
+            up.assert_called_once_with('eth0')
+
+    def test_clear_stops_on_failed_ifdown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'interfaces'
+            original = '# UNCONFIGURED INTERFACES\nauto eth0\niface eth0 inet dhcp\n'
+            config.write_text(original)
+            result = subprocess.CompletedProcess([], 1, '', 'ifdown failed')
+            with patch.object(ifutil.NetworkInterfaces, 'CONF_FILE', str(config)), \
+                 patch.object(ifutil.subprocess, 'run', return_value=result), \
+                 patch.object(ifutil.subprocess, 'check_output') as flush, \
+                 patch.object(ifutil, 'ifup') as up, \
+                 self.assertLogs('ifutil', level='ERROR'):
+                with self.assertRaisesRegex(ifutil.BadIfConfigError, 'ifdown failed'):
+                    ifutil.unconfigure_if('eth0')
+            self.assertEqual(original, config.read_text())
+            flush.assert_not_called()
+            up.assert_not_called()
 
     def test_static_apply_cannot_succeed_on_an_address_after_ifup_failure(self):
         interfaces = Mock()

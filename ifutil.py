@@ -689,11 +689,8 @@ def unconfigure_if(ifname: str, force: bool = False) -> str | None:
     backup_interfaces = interfaces.duplicate()
     interfaces.set_manual(ifname)
 
-    err = ifdown(ifname, force=force)
-    if err and not force:
-        log.error("unconfigure_if failed for %s", ifname)
-        return err
-    
+    ifdown(ifname, force=force)
+
     interfaces.write()
 
     try:
