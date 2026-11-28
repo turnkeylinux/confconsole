@@ -55,3 +55,33 @@ request that needs Lexicon or dnsutils requires the explicit
 an alias, or omit it to retain the existing configured alias. Use
 `certificate renewal show` and `certificate renewal set enable|disable` to
 inspect and change automatic renewal.
+
+## Backups and live installation
+
+Connect to the Hub first, then run `backup setup`. The command reports any Hub
+authorization step needed before you retry. Use `backup status`, `backup list`,
+and `backup create` to inspect and create backups. `backup reports show` and
+`backup reports set enable|disable` control successful backup email.
+
+Use `backup passphrase set` to enter a passphrase through protected standard
+input. To generate one, supply `--generate --output-file PATH` to create a new
+private file, or `--generate --output-fd FD` to write to an already opened
+private regular file that is empty, at offset zero and not open in append mode.
+Save the generated value: it is delivered before the backup passphrase is changed. Avoid leading or trailing whitespace in supplied
+passphrases so they can be restored noninteractively.
+
+`backup restore ID --yes --passphrase-stdin` restores a protected backup;
+provide its passphrase through standard input. Omit `--passphrase-stdin` for a
+backup without a passphrase. Backup and restore report recognized progress and
+statistics on standard error; other backend output is omitted because it may
+contain credentials or private paths. Restore replaces server data. `backup rollback
+--yes` rolls back the most recent supported restore and may replace later
+changes. In the interactive console, confirmation is requested when `--yes` is
+absent.
+
+From supported live media, `system install --disk /dev/sda --scheme guided
+--squashfs /run/live/medium/live/filesystem.squashfs --yes` runs the scripted installer. Select a target disk carefully: installation
+can destroy its contents. Pass `--force-wipe` only when you intend to erase
+existing disk data. `--dry-run` simulates destructive steps; `system install
+--help` lists manual partition and layout options. The command reports when a
+compatible scripted installer is unavailable on the current media.

@@ -12,6 +12,8 @@ import management_network
 import management_system
 import management_hub
 import management_certificates
+import management_backup
+import management_installer
 
 EXTENSIONS = Path('/usr/lib/confconsole/management-extensions')
 
@@ -59,6 +61,8 @@ def main(argv=None):
     management_system.register(registry)
     management_hub.register(registry)
     management_certificates.register(registry)
+    management_backup.register(registry)
+    management_installer.register(registry)
     try:
         with diagnostics_only():
             load_extensions(registry, EXTENSIONS)
