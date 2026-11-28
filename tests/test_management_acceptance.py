@@ -129,24 +129,29 @@ class CommandJourneyTests(unittest.TestCase):
                         self.assertEqual(0o600, path.stat().st_mode & 0o777)
 
     def test_locale_success_and_failed_command(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'locale'
-            path.write_text('LANG=C\n')
-            for console in (False, True):
-                with self.subTest(console=console), patch.object(system, 'LOCALE_FILE', path), \
-                     patch.object(system.subprocess, 'run') as run:
-                    run.return_value.returncode = 0
+        from types import SimpleNamespace
+        for console in (False, True):
+            with self.subTest(console=console), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                config = base / 'locale'; config.write_text('LANG=C\n')
+                generated = base / 'locale.gen'; generated.write_text('en_GB.UTF-8 UTF-8\n# en_US.UTF-8 UTF-8\n')
+                supported = base / 'SUPPORTED'; supported.write_text('en_US.UTF-8 UTF-8\nen_GB.UTF-8 UTF-8\n')
+                with patch.object(system, 'LOCALE_FILE', config), patch.object(system, 'LOCALE_GEN', generated), \
+                     patch.object(system, 'LOCALE_SUPPORTED', supported), patch.object(system.subprocess, 'run') as run:
+                    run.side_effect = [SimpleNamespace(returncode=0, stdout='C\n'),
+                                       SimpleNamespace(returncode=0), SimpleNamespace(returncode=0)]
                     result = self.run_command(['system', 'locale', 'set', 'en_US.UTF-8', '--yes'], console)
                     self.assertEqual('ok', result['status'])
-                    self.assertEqual([['locale-gen', 'en_US.UTF-8'],
-                                      ['update-locale', 'LANG=en_US.UTF-8', 'LANGUAGE=en_US.UTF-8', 'LC_ALL=en_US.UTF-8'],
-                                      ['dpkg-reconfigure', '-f', 'noninteractive', 'locales']],
+                    self.assertEqual([['locale', '-a'], ['locale-gen', '--keep-existing'],
+                                      ['update-locale', 'LANG=en_US.UTF-8', 'LANGUAGE=en_US.UTF-8', 'LC_ALL=en_US.UTF-8']],
                                      [call.args[0] for call in run.call_args_list])
+                    self.assertEqual('en_GB.UTF-8 UTF-8\nen_US.UTF-8 UTF-8\n', generated.read_text())
                     run.reset_mock()
-                    run.return_value.returncode = 1
+                    run.side_effect = [SimpleNamespace(returncode=0, stdout='C\n'), SimpleNamespace(returncode=1)]
                     result = self.run_command(['system', 'locale', 'set', 'en_US.UTF-8', '--yes'], console)
                     self.assertEqual('error', result['status'])
-                    self.assertEqual(1, run.call_count)
+                    self.assertIn('remains enabled', result['message'])
+                    self.assertEqual([['locale', '-a'], ['locale-gen', '--keep-existing']], [call.args[0] for call in run.call_args_list])
 
     def test_update_strategy_changes_real_fixture_symlink(self):
         with tempfile.TemporaryDirectory() as directory:

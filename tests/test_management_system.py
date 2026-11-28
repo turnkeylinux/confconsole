@@ -260,26 +260,52 @@ class SystemTests(unittest.TestCase):
             self.assertIn('myhostname = test.example', postfix.read_text())
             self.assertIn('  hostname test.example', interfaces.read_text())
 
-    def test_timezone_success_and_failed_apply(self):
+    def test_timezone_uses_localtime_and_repairs_legacy_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory); zones = base / 'zones'; zones.mkdir(); (zones / 'UTC').write_bytes(b'TZifdata')
+            path = base / 'timezone'; path.write_text('old\n')
+            localtime = base / 'localtime'; localtime.write_text('old')
+            with patch.object(system, 'ZONEINFO', zones), patch.object(system, 'TIMEZONE_FILE', path), \
+                 patch.object(system, 'LOCALTIME_FILE', localtime):
+                self.assertEqual(0, self.registry.dispatch(['system', 'timezone', 'set', 'UTC', '--yes'], self.context).exit_code)
+                self.assertEqual('UTC', self.registry.dispatch(['system', 'timezone', 'show'], self.context).data['timezone'])
+                self.assertEqual('UTC\n', path.read_text())
+                self.assertEqual(zones / 'UTC', localtime.resolve())
+                path.write_text('old\n')
+                with patch.object(Path, 'write_text', side_effect=PermissionError('denied')):
+                    partial = self.registry.dispatch(['system', 'timezone', 'set', 'UTC', '--yes'], self.context)
+                self.assertEqual(1, partial.exit_code)
+                self.assertEqual({'timezone': 'UTC'}, partial.data)
+                self.assertIn('selected time zone is active', partial.message)
+                self.assertEqual(zones / 'UTC', localtime.resolve())
+                path.write_text('wrong\n')
+                self.assertEqual(0, self.registry.dispatch(['system', 'timezone', 'set', 'UTC', '--yes'], self.context).exit_code)
+                self.assertEqual('UTC\n', path.read_text())
+                localtime.unlink(); localtime.write_bytes(b'TZifdata')
+                self.assertEqual('UTC', self.registry.dispatch(['system', 'timezone', 'show'], self.context).data['timezone'])
+                (zones / 'zone.tab').write_text('not a zone')
+                for invalid in ('zone.tab', str(zones / 'UTC')):
+                    self.assertEqual(2, self.registry.dispatch(['system', 'timezone', 'set', invalid, '--yes'], self.context).exit_code)
+                with patch.object(system.os, 'replace', side_effect=OSError('failed')):
+                    localtime.unlink()
+                    self.assertEqual(1, self.registry.dispatch(['system', 'timezone', 'set', 'UTC', '--yes'], self.context).exit_code)
+
+    def test_locale_enables_requested_locale_and_preserves_existing(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory); zones = base / 'zones'; zones.mkdir(); (zones / 'UTC').write_text('data')
-            path = base / 'timezone'; path.write_text('old\n')
-            with patch.object(system, 'ZONEINFO', zones), patch.object(system, 'TIMEZONE_FILE', path), \
-                 patch.object(system.subprocess, 'run', return_value=SimpleNamespace(returncode=0)):
-                self.assertEqual(0, self.registry.dispatch(['system', 'timezone', 'set', 'UTC', '--yes'], self.context).exit_code)
-            self.assertEqual('UTC\n', path.read_text())
-            path.write_text('old\n')
-            with patch.object(system, 'ZONEINFO', zones), patch.object(system, 'TIMEZONE_FILE', path), \
-                 patch.object(system.subprocess, 'run', return_value=SimpleNamespace(returncode=1)):
-                self.assertEqual(1, self.registry.dispatch(['system', 'timezone', 'set', 'UTC', '--yes'], self.context).exit_code)
-
-    def test_locale_stops_on_failed_command(self):
-        from types import SimpleNamespace
-        with patch.object(system.subprocess, 'run', side_effect=[SimpleNamespace(returncode=0), SimpleNamespace(returncode=1)]) as run:
-            result = self.registry.dispatch(['system', 'locale', 'set', 'en_US.UTF-8', '--yes'], self.context)
-        self.assertEqual(1, result.exit_code)
-        self.assertEqual(2, run.call_count)
+            base = Path(directory); supported = base / 'SUPPORTED'; gen = base / 'locale.gen'; config = base / 'locale'
+            supported.write_text('en_GB.UTF-8 UTF-8\n')
+            gen.write_text('en_US.UTF-8 UTF-8\n# en_GB.UTF-8 UTF-8\n')
+            config.write_text('LANG=en_US.UTF-8\n')
+            with patch.object(system, 'LOCALE_SUPPORTED', supported), patch.object(system, 'LOCALE_GEN', gen), \
+                 patch.object(system, 'LOCALE_FILE', config), \
+                 patch.object(system.subprocess, 'run', side_effect=[SimpleNamespace(returncode=0, stdout='C\n'),
+                     SimpleNamespace(returncode=0), SimpleNamespace(returncode=1)]) as run:
+                result = self.registry.dispatch(['system', 'locale', 'set', 'en_GB.utf8', '--yes'], self.context)
+            self.assertEqual(1, result.exit_code)
+            self.assertIn('remains enabled', result.message)
+            self.assertEqual(['locale-gen', '--keep-existing'], run.call_args_list[1].args[0])
+            self.assertEqual('en_US.UTF-8 UTF-8\nen_GB.UTF-8 UTF-8\n', gen.read_text())
 
     def test_apt_reads_private_proxy_configuration(self):
         import shutil

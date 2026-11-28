@@ -11,8 +11,11 @@ from urllib.parse import urlsplit, urlunsplit
 from management_registry import Command, Result
 
 LOCALE_FILE = Path('/etc/default/locale')
+LOCALE_GEN = Path('/etc/locale.gen')
+LOCALE_SUPPORTED = Path('/usr/share/i18n/SUPPORTED')
 KEYBOARD_FILE = Path('/etc/default/keyboard')
 TIMEZONE_FILE = Path('/etc/timezone')
+LOCALTIME_FILE = Path('/etc/localtime')
 ZONEINFO = Path('/usr/share/zoneinfo')
 HOSTNAME_FILE = Path('/etc/hostname')
 HOSTS_FILE = Path('/etc/hosts')
@@ -240,21 +243,59 @@ def _locale_show(args, ctx):
     return Result('ok', data={'configuration': path.read_text()})
 
 
+def _locale_key(value):
+    return value.lower().replace('-', '').replace('_', '').replace('.', '')
+
+
 def _locale_set(args, ctx):
     locale = args.locale
     if not re.fullmatch(r'[A-Za-z0-9_.@-]{1,100}', locale):
         return Result('error', message='Invalid locale.', exit_code=2)
-    if LOCALE_FILE.is_file():
-        entries = dict(re.findall(r'^(LANG|LANGUAGE|LC_ALL)=[\"\']?([^\"\'\s]+)', LOCALE_FILE.read_text(), re.M))
-        if all(entries.get(key) == locale for key in ('LANG', 'LANGUAGE', 'LC_ALL')):
+    locale_enabled = False
+    try:
+        builtin_names = {'C': 'C', 'POSIX': 'POSIX', 'C.UTF-8': 'C.UTF-8', 'C.utf8': 'C.UTF-8'}
+        builtin = locale in builtin_names
+        supported = {} if builtin else dict(line.split(None, 1) for line in
+                    LOCALE_SUPPORTED.read_text().splitlines() if line.strip() and not line.startswith('#'))
+        if builtin:
+            locale = builtin_names[locale]
+        elif locale not in supported:
+            # locale -a uses e.g. en_GB.utf8 for the table's en_GB.UTF-8.
+            aliases = [name for name in supported if name.replace('UTF-8', 'utf8') == locale]
+            if len(aliases) != 1:
+                return Result('error', message='Locale is not supported.', exit_code=2)
+            locale = aliases[0]
+        entries = dict(re.findall(r'^(LANG|LANGUAGE|LC_ALL)=["\']?([^"\'\s]+)',
+                                  LOCALE_FILE.read_text() if LOCALE_FILE.is_file() else '', re.M))
+        gen_text = LOCALE_GEN.read_text() if not builtin and LOCALE_GEN.is_file() else ''
+        pattern = re.compile(r'^[ \t]*#?[ \t]*' + re.escape(locale) + r'[ \t]+\S+[ \t]*$', re.M)
+        enabled = builtin or bool(re.search(r'^[ \t]*' + re.escape(locale) + r'[ \t]+\S+[ \t]*$', gen_text, re.M))
+        locale_enabled = not builtin and enabled
+        installed = subprocess.run(['locale', '-a'], capture_output=True, text=True, check=False)
+        if installed.returncode:
+            return Result('error', message='Could not list installed locales.', exit_code=1)
+        generated = _locale_key(locale) in {_locale_key(item) for item in installed.stdout.splitlines()}
+        if enabled and generated and all(entries.get(key) == locale for key in ('LANG', 'LANGUAGE', 'LC_ALL')):
             return Result('ok', message='Locale already configured.')
-    if not _confirm(args, ctx, 'Change system locale?'):
-        return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
-    for command in (['locale-gen', locale], ['update-locale', f'LANG={locale}', f'LANGUAGE={locale}', f'LC_ALL={locale}'],
-                    ['dpkg-reconfigure', '-f', 'noninteractive', 'locales']):
-        process = subprocess.run(command, stdout=ctx.stderr, stderr=ctx.stderr, check=False)
+        if not _confirm(args, ctx, 'Change system locale?'):
+            return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
+        if not enabled:
+            line = locale + ' ' + supported[locale]
+            gen_text = pattern.sub(lambda _: line, gen_text, count=1) if pattern.search(gen_text) else gen_text.rstrip('\n') + '\n' + line + '\n'
+            LOCALE_GEN.write_text(gen_text)
+            locale_enabled = True
+        if not builtin and (not enabled or not generated):
+            process = subprocess.run(['locale-gen', '--keep-existing'], stdout=ctx.stderr, stderr=ctx.stderr, check=False)
+            if process.returncode:
+                return Result('error', message='Locale generation failed. The locale remains enabled in /etc/locale.gen for retry.', exit_code=1)
+        process = subprocess.run(['update-locale', f'LANG={locale}', f'LANGUAGE={locale}', f'LC_ALL={locale}'],
+                                 stdout=ctx.stderr, stderr=ctx.stderr, check=False)
         if process.returncode:
-            return Result('error', message='Locale configuration failed at ' + command[0], exit_code=1)
+            return Result('error', message='Locale configuration failed at update-locale.' +
+                          (' The locale remains enabled in /etc/locale.gen for retry.' if locale_enabled else ''), exit_code=1)
+    except (OSError, ValueError):
+        return Result('error', message='Could not configure locale.' +
+                      (' The locale remains enabled in /etc/locale.gen for retry.' if locale_enabled else ''), exit_code=1)
     return Result('ok', message='Locale updated.')
 
 
@@ -264,10 +305,21 @@ def _locale_args(p):
 
 
 def _timezone_show(args, ctx):
+    root = ZONEINFO.resolve()
     try:
-        value = TIMEZONE_FILE.read_text().strip()
-    except FileNotFoundError:
-        return Result('unavailable', message='Time zone is unavailable.', exit_code=3)
+        path = LOCALTIME_FILE.resolve(strict=True)
+        value = str(path.relative_to(root))
+    except (OSError, ValueError):
+        try:
+            value = TIMEZONE_FILE.read_text().strip()
+            path = (root / value).resolve()
+            if not value or Path(value).is_absolute() or not path.is_relative_to(root):
+                raise ValueError()
+            zone = path.read_bytes()
+            if not zone.startswith(b'TZif') or zone != LOCALTIME_FILE.read_bytes():
+                raise ValueError()
+        except (OSError, ValueError):
+            return Result('unavailable', message='Time zone is unavailable.', exit_code=3)
     return Result('ok', data={'timezone': value})
 
 
@@ -275,16 +327,36 @@ def _timezone_set(args, ctx):
     name = args.timezone
     root = ZONEINFO.resolve()
     path = (root / name).resolve()
-    if not name or path == root or not path.is_relative_to(root) or not path.is_file():
+    if not name or Path(name).is_absolute() or path == root or not path.is_relative_to(root) or not path.is_file():
         return Result('error', message='Invalid time zone.', exit_code=2)
-    if TIMEZONE_FILE.is_file() and TIMEZONE_FILE.read_text().strip() == name:
+    try:
+        with path.open('rb') as zone:
+            if zone.read(4) != b'TZif':
+                return Result('error', message='Invalid time zone.', exit_code=2)
+    except OSError:
+        return Result('error', message='Invalid time zone.', exit_code=2)
+    if (LOCALTIME_FILE.is_symlink() and LOCALTIME_FILE.resolve() == path
+            and TIMEZONE_FILE.is_file() and TIMEZONE_FILE.read_text().strip() == name):
         return Result('ok', message='Time zone already configured.')
     if not _confirm(args, ctx, 'Change system time zone?'):
         return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
-    TIMEZONE_FILE.write_text(name + '\n')
-    proc = subprocess.run(['dpkg-reconfigure', '-f', 'noninteractive', 'tzdata'], stdout=ctx.stderr, stderr=ctx.stderr, check=False)
-    if proc.returncode:
-        return Result('error', message='Time zone configuration failed; check /etc/timezone.', exit_code=1)
+    filename = None
+    try:
+        fd, filename = tempfile.mkstemp(prefix='.turnkey-localtime-', dir=LOCALTIME_FILE.parent)
+        os.close(fd)
+        os.unlink(filename)
+        os.symlink(str(root / name), filename)
+        os.replace(filename, LOCALTIME_FILE)
+    except OSError:
+        return Result('error', message='Could not configure time zone.', exit_code=1)
+    finally:
+        if filename and os.path.lexists(filename):
+            os.unlink(filename)
+    try:
+        TIMEZONE_FILE.write_text(name + '\n')
+    except OSError:
+        return Result('error', data={'timezone': name},
+                      message='The selected time zone is active. Check permissions on /etc/timezone and retry.', exit_code=1)
     return Result('ok', message='Time zone updated.')
 
 
