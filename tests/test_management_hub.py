@@ -75,60 +75,26 @@ class HubCommandsTest(unittest.TestCase):
         self.assertEqual(('pending', 2), (result.status, result.exit_code))
         self.assertIn('then run hub poll.', result.message)
 
-    def test_explicit_stdin_guard_handles_replaced_denied_expired(self):
-        for state in ('pending', 'expired', 'denied', 'replaced'):
-            self.ctx.stdin = io.StringIO('ABCD-1234\n')
-            with self.subTest(state=state), patch.object(hub, '_call', return_value=({'status': state}, None)) as call:
-                result = self.dispatch('hub', 'poll', '--code-stdin')
-                self.assertEqual('pending' if state == 'pending' else 'error', result.status)
-                self.assertNotIn('ABCD-1234', str(call.call_args.args[0]))
-                self.assertEqual('ABCD-1234\n', call.call_args.args[1])
+    def test_poll_handles_replaced_denied_expired(self):
+        for state in ('expired', 'denied', 'replaced'):
+            with self.subTest(state=state), patch.object(hub, '_call', return_value=({'status': state}, None)):
+                result = self.dispatch('hub', 'poll', 'ABCD-1234')
+                self.assertEqual('error', result.status)
+                self.assertEqual(state, result.data['state'])
 
-    def test_poll_argument_needs_no_stdin_and_conflicts_with_stdin_option(self):
+    def test_poll_argument_needs_no_stdin(self):
         self.ctx.stdin = io.StringIO('UNUSED\n')
         with patch.object(hub, '_call', return_value=({'status': 'pending'}, None)) as call:
             self.assertEqual('pending', self.dispatch('hub', 'poll', 'ABCD-1234').status)
             self.assertIn('[CODE]', self.dispatch('hub', 'poll', '?').message)
-            self.assertIn('--code-stdin', self.dispatch('hub', 'poll', '?').message)
-            self.assertEqual('error', self.dispatch('hub', 'poll', 'ABCD-1234', '--code-stdin').status)
         self.assertEqual(0, self.ctx.stdin.tell())
         call.assert_called_once_with(['connect', '--poll', '--background', '--expected-code-stdin'], 'ABCD-1234\n')
 
-    def test_explicit_code_input_leaves_terminal_echo_on(self):
-        import os, pty, termios
-        master, slave = pty.openpty()
-        class Input:
-            def isatty(self): return True
-            def fileno(self): return slave
-            def readline(self, limit):
-                self.echo_during_read = termios.tcgetattr(slave)[3] & termios.ECHO
-                raise KeyboardInterrupt
-        incoming = Input()
-        class Output(io.StringIO):
-            def write(self, value):
-                if value.startswith('Connection code:'):
-                    self.echo_at_prompt = termios.tcgetattr(slave)[3] & termios.ECHO
-                return super().write(value)
-        output = Output()
-        context = Context(incoming, io.StringIO(), output)
-        original = termios.tcgetattr(slave)
-        try:
-            with self.assertRaises(KeyboardInterrupt):
-                hub._read_code(context)
-            self.assertTrue(incoming.echo_during_read)
-            self.assertTrue(output.echo_at_prompt)
-            self.assertEqual(original, termios.tcgetattr(slave))
-        finally:
-            os.close(master)
-            os.close(slave)
-
-    def test_invalid_poll_input_never_calls_helper(self):
-        self.ctx.stdin = io.StringIO('secret-invalid\n')
+    def test_invalid_poll_argument_never_calls_helper(self):
         with patch.object(hub, '_call') as call:
-            result = self.dispatch('hub', 'poll', '--code-stdin')
+            result = self.dispatch('hub', 'poll', 'invalid-code')
         call.assert_not_called()
         self.assertEqual(2, result.exit_code)
-        self.assertNotIn('secret-invalid', str(result))
 
     def test_linked_poll_and_use_hub_do_not_echo_secrets(self):
         with patch.object(hub, '_call', return_value=({'connection_status': 'linked', 'control_secret': 'secret'}, None)):

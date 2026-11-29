@@ -57,9 +57,8 @@ to the server and run `sudo turnkey hub poll` to check the current request.
 `hub pending` shows its approval URL and code. If the request expired or was
 denied, use `sudo turnkey hub reconnect --yes` to start again.
 
-Use `hub poll CODE` when you want to check that the current request still has
-the code you approved. To supply that check through standard input, use
-`hub poll --code-stdin`.
+Use `hub poll CODE` to check that the current request still has the code you
+approved.
 
 `hub status` reads the local status snapshot. `hub status --refresh` contacts
 the Hub to refresh it. `hub email use-hub`, `hub email test RECIPIENT`, and

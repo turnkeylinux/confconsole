@@ -97,32 +97,12 @@ def _pending(args, ctx):
     return error or _pair_result(raw)
 
 
-def _read_code(ctx):
-    terminal = ctx.stdin.isatty()
-    if terminal:
-        print('Connection code: ', end='', file=ctx.stderr, flush=True)
-    try:
-        return ctx.stdin.readline(65).strip()
-    except KeyboardInterrupt:
-        if terminal:
-            print(file=ctx.stderr)
-        raise
-
-
 def _poll(args, ctx):
     arguments = ['connect', '--poll', '--background']
-    code = args.code
-    if args.code_stdin:
-        try:
-            code = _read_code(ctx)
-        except (OSError, ValueError):
-            return Result('error', message='Cannot read the connection code.', exit_code=1)
-        if not _CODE.fullmatch(code):
-            return Result('error', message='Supply a connection code in the form XXXX-XXXX.', exit_code=2)
-    if code is None:
+    if args.code is None:
         raw, error = _call(arguments)
     else:
-        raw, error = _call([*arguments, '--expected-code-stdin'], code + '\n')
+        raw, error = _call([*arguments, '--expected-code-stdin'], args.code + '\n')
     return error or _pair_result(raw)
 
 
@@ -210,11 +190,8 @@ def _poll_arg(parser):
             raise ArgumentTypeError('Use a connection code in the form XXXX-XXXX.')
         return value
 
-    expected = parser.add_mutually_exclusive_group()
-    expected.add_argument('code', nargs='?', metavar='CODE', type=connection_code,
-                          help='Check that the current request still has this code')
-    expected.add_argument('--code-stdin', action='store_true',
-                          help='Read the expected connection code from standard input')
+    parser.add_argument('code', nargs='?', metavar='CODE', type=connection_code,
+                        help='Check that the current request still has this code')
 
 
 def _recipient_arg(parser):
