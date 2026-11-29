@@ -101,8 +101,13 @@ def main(argv=None):
     print('TurnKey management console. Enter help for commands, or exit to leave.', file=sys.stderr)
     while True:
         try:
-            print('turnkey> ', end='', file=sys.stderr, flush=True)
-            line = input()
+            prompt = 'turnkey> '
+            # Give Readline the prompt it needs to redraw the input line.
+            # Keep prompts on stderr when stdout is redirected for results.
+            if not sys.stdout.isatty():
+                print(prompt, end='', file=sys.stderr, flush=True)
+                prompt = ''
+            line = input(prompt)
             words = shlex.split(line)
         except EOFError:
             print(file=sys.stderr)

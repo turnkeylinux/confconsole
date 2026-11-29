@@ -2,8 +2,14 @@ import io
 import json
 import os
 from pathlib import Path
+import pty
+import select
+import signal
 import stat
+import sys
 import tempfile
+import termios
+import time
 import unittest
 from unittest.mock import patch
 
@@ -163,6 +169,7 @@ class RegistryTests(unittest.TestCase):
              patch('builtins.input', side_effect=['--json echo value', 'exit']):
             self.assertEqual(turnkey.main([]), 0)
         self.assertEqual(json.loads(out.getvalue())['data']['value'], 'value')
+        self.assertIn('turnkey> ', err.getvalue())
 
     def test_json_excludes_extension_subprocess_stdout(self):
         import subprocess
@@ -221,6 +228,39 @@ sys.exit(turnkey.main(['--json', 'noisy']))
             self.assertEqual(turnkey.main([]), 0)
         self.assertIn('Server status', out.getvalue())
         self.assertIn('Commands:', out.getvalue())
+
+
+class ConsoleTerminalTests(unittest.TestCase):
+    def test_resize_redraws_prompt_and_preserves_line_editing(self):
+        pid, terminal = pty.fork()
+        if pid == 0:
+            termios.tcsetwinsize(0, (24, 80))
+            os.execve(sys.executable, [sys.executable, turnkey.__file__],
+                      {**os.environ, 'TERM': 'xterm', 'INPUTRC': os.devnull})
+
+        def read_until(expected):
+            output = b''
+            deadline = time.monotonic() + 5
+            while expected not in output:
+                if not select.select([terminal], [], [], max(0, deadline - time.monotonic()))[0]:
+                    self.fail(f'Expected {expected!r} at the terminal, got {output!r}')
+                output += os.read(terminal, 4096)
+
+        try:
+            read_until(b'turnkey> ')
+            os.write(terminal, b'help networkx')
+            read_until(b'help networkx')
+            termios.tcsetwinsize(terminal, (24, 60))
+            read_until(b'turnkey> help networkx')
+            os.write(terminal, b'\x7f\r')
+            read_until(b'network proxy')
+        finally:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.close(terminal)
+            os.waitpid(pid, 0)
 
 
 if __name__ == '__main__': unittest.main()
