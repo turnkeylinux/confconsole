@@ -118,6 +118,17 @@ Show system mail forwarding. Use
 .B system mail-forwarding set enable|disable
 to change it.
 .TP
+.B system security-contact show
+Show the address for system notifications and security update reports.
+.TP
+.BI "system security-contact set [" ADDRESS "]"
+Set the email address. Omit it to enter it at the terminal or provide it on
+standard input. Confirm the change with
+.B --yes
+in one-shot use. The existing mail-forwarding preference stays in effect.
+With forwarding enabled, setting a new contact sends a notification to the
+new address.
+.TP
 .B system reboot|shutdown
 Reboot or shut down the server.
 .TP

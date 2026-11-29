@@ -38,6 +38,58 @@ class SystemTests(unittest.TestCase):
             run.return_value.returncode = 4
             self.assertEqual(1, self.registry.dispatch(['updates', 'install', '--yes'], self.context).exit_code)
 
+    def test_security_contact_accepts_arguments_and_stdin_and_preserves_forwarding(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state, aliases, disabled = (root / name for name in ('state', 'aliases', 'disabled'))
+            status = system.management_status
+
+            def configure(argv, **kwargs):
+                self.assertEqual(system.SECURITY_CONTACT_HELPER, argv[0])
+                self.assertTrue(kwargs['check'])
+                address = argv[1]
+                state.write_text(json.dumps({'notification_choice': address}))
+                if not disabled.exists():
+                    aliases.write_text('root: ' + address + '\n')
+
+            with patch.multiple(status, ONBOARDING_STATE=state, ALIASES=aliases, FORWARD_DISABLED=disabled), \
+                 patch.object(system.subprocess, 'run', side_effect=configure) as run:
+                command = ['system', 'security-contact', 'set']
+                self.assertEqual(2, self.registry.dispatch([*command, 'first@example.org'], self.context).exit_code)
+                run.assert_not_called()
+                self.assertEqual(0, self.registry.dispatch([*command, 'first@example.org', '--yes'], self.context).exit_code)
+                show = ['system', 'security-contact', 'show']
+                self.assertEqual({'state': 'enabled', 'address': 'first@example.org'},
+                                 self.registry.dispatch(show, self.context).data)
+                self.assertEqual(0, self.registry.dispatch([*command, 'first@example.org'], self.context).exit_code)
+                run.assert_called_once()
+                disabled.touch()
+                aliases.write_text('root: root\n')
+                self.context.stdin = io.StringIO('second@example.org\n')
+                self.assertEqual(0, self.registry.dispatch([*command, '--yes'], self.context).exit_code)
+                self.assertEqual({'state': 'disabled', 'address': 'second@example.org'},
+                                 self.registry.dispatch(show, self.context).data)
+                self.assertEqual('root: root\n', aliases.read_text())
+
+    def test_security_contact_refuses_custom_root_alias_without_calling_helper(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            aliases = root / 'aliases'
+            status = system.management_status
+            with patch.multiple(status, ONBOARDING_STATE=root / 'state', ALIASES=aliases,
+                                FORWARD_DISABLED=root / 'disabled'), patch.object(system.subprocess, 'run') as run:
+                for alias in ('root: |/usr/bin/filter\n', 'root: a@example.org, b@example.org\n',
+                              'root: a@example.org,\n b@example.org\n'):
+                    with self.subTest(alias=alias):
+                        aliases.write_text(alias)
+                        result = self.registry.dispatch(
+                            ['system', 'security-contact', 'set', 'admin@example.org', '--yes'], self.context)
+                        self.assertEqual(3, result.exit_code)
+                        self.assertIn('custom root alias', result.message)
+                        self.assertEqual(alias, aliases.read_text())
+                run.assert_not_called()
+
     def test_proxy_secret_is_read_from_stdin_and_redacted(self):
         from unittest.mock import Mock
         plugin = Mock()

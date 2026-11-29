@@ -63,6 +63,21 @@ when you intend to start a new connection.
 the Hub to refresh it. `hub email use-hub`, `hub email test RECIPIENT`, and
 `hub dns status` manage or inspect the corresponding services.
 
+## Set the security contact
+
+Use `sudo turnkey system security-contact show` to check the current address.
+To change the address for system notifications and security update reports:
+
+```sh
+sudo turnkey system security-contact set admin@example.org --yes
+```
+
+You can also supply the address on standard input. The console prompts for an
+address when omitted, then asks for confirmation. Your mail forwarding setting
+stays in effect. With forwarding enabled, setting a new contact sends a
+notification to the new address. Review any custom root mail alias before
+changing the contact.
+
 ## Request an HTTPS certificate
 
 Run `sudo turnkey certificate terms` and review the returned current terms

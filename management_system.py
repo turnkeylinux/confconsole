@@ -1,4 +1,6 @@
 """System management commands backed by existing system tools."""
+from argparse import ArgumentTypeError
+import json
 from pathlib import Path
 import os
 import stat
@@ -9,6 +11,7 @@ import importlib.util
 import re
 from urllib.parse import urlsplit, urlunsplit
 from management_registry import Command, Result
+import management_status
 
 LOCALE_FILE = Path('/etc/default/locale')
 LOCALE_GEN = Path('/etc/locale.gen')
@@ -21,6 +24,7 @@ HOSTNAME_FILE = Path('/etc/hostname')
 HOSTS_FILE = Path('/etc/hosts')
 POSTFIX_FILE = Path('/etc/postfix/main.cf')
 INTERFACES_FILE = Path('/etc/network/interfaces')
+SECURITY_CONTACT_HELPER = '/usr/lib/inithooks/bin/secalerts.sh'
 APT_TOKENS = re.compile(
     r'(?P<comment>/\*.*?\*/|//[^\n]*|\#[^\n]*)'
     r'|(?P<proxy>\bAcquire::http::Proxy\s+"(?P<value>(?:\\.|[^"\\])*)"\s*;)'
@@ -198,8 +202,6 @@ def _proxy_set(args, ctx):
 
 
 def _proxy_arg(parser):
-    from argparse import ArgumentTypeError
-
     def proxy_url(value):
         try:
             _parse_proxy_url(value)
@@ -385,6 +387,89 @@ def _timezone_args(p):
     _yes(p)
 
 
+def _contact_address(value):
+    if not management_status._valid_contact(value) or '.' not in value.rsplit('@', 1)[1]:
+        raise ArgumentTypeError('Enter a valid email address.')
+    return value
+
+
+def _contact_args(parser):
+    parser.add_argument('address', nargs='?', metavar='ADDRESS', type=_contact_address,
+                        help='Security contact email address (default: read from standard input)')
+    _yes(parser)
+
+
+def _contact_show(args, ctx):
+    contact = management_status._security_contact()
+    if contact['state'] == 'unavailable':
+        return Result('unavailable', message='Security contact is unavailable.', exit_code=3)
+    return Result('ok', data=contact)
+
+
+def _managed_root_alias(saved):
+    """Read a root alias that the inithooks helper can safely replace."""
+    try:
+        lines = management_status.ALIASES.read_text().splitlines()
+    except FileNotFoundError:
+        return ''
+    roots = [i for i, line in enumerate(lines) if re.match(r'^\s*root\s*:', line, re.I)]
+    if not roots:
+        return ''
+    i = roots[0]
+    if (len(roots) != 1 or not lines[i].startswith('root:') or
+            (i + 1 < len(lines) and re.match(r'^[ \t]+[^#\s]', lines[i + 1]))):
+        raise ValueError('custom root alias')
+    alias = lines[i].partition(':')[2].partition('#')[0].strip()
+    if alias not in ('', 'root') and (not management_status._valid_contact(alias) or
+            (management_status._valid_contact(saved) and alias.lower() != saved.lower())):
+        raise ValueError('custom root alias')
+    return alias
+
+
+def _contact_set(args, ctx):
+    try:
+        address = args.address
+        if address is None:
+            if ctx.stdin.isatty():
+                print('Security contact email: ', end='', file=ctx.stderr, flush=True)
+            line = ctx.stdin.readline(256)
+            if len(line) > 255:
+                raise ArgumentTypeError('Enter a valid email address.')
+            address = _contact_address(line.strip())
+    except ArgumentTypeError:
+        return Result('error', message='Enter a valid email address as an argument or on standard input.', exit_code=2)
+    except (OSError, ValueError):
+        return Result('error', message='Could not read the security contact email.', exit_code=1)
+    try:
+        state = management_status.ONBOARDING_STATE
+        try:
+            saved = json.loads(state.read_text()).get('notification_choice')
+        except FileNotFoundError:
+            saved = None
+        disabled = management_status.FORWARD_DISABLED.exists()
+    except (AttributeError, OSError, ValueError):
+        return Result('error', message='Could not read the existing security contact.', exit_code=1)
+    try:
+        alias = None if disabled else _managed_root_alias(saved)
+    except ValueError:
+        return Result('unavailable', message='Review the custom root alias in /etc/aliases before changing the security contact.', exit_code=3)
+    except OSError:
+        return Result('error', message='Could not read the root mail alias.', exit_code=1)
+    contact = {'address': address, 'state': 'disabled' if disabled else 'enabled'}
+    if saved == address and (disabled or alias == address):
+        return Result('ok', data=contact, message='Security contact already configured.')
+    if not _confirm(args, ctx, 'Change the security contact?'):
+        return Result('error', message='Operation cancelled or requires --yes.', exit_code=2)
+    try:
+        subprocess.run([SECURITY_CONTACT_HELPER, address], stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=45, check=True)
+    except FileNotFoundError:
+        return Result('unavailable', message='Install or update inithooks to set the security contact.', exit_code=3)
+    except (OSError, subprocess.SubprocessError):
+        return Result('error', message='Security contact setup could not finish. Run system security-contact show to check the saved address.', exit_code=1)
+    return Result('ok', data=contact, message='Security contact updated.')
+
+
 def _mail_show(args, ctx):
     from libinithooks import rootmail
     return Result('ok', data=rootmail.status())
@@ -394,7 +479,7 @@ def _mail_set(args, ctx):
     from libinithooks import rootmail
     current = rootmail.status()
     if current['state'] in ('custom', 'missing_contact'):
-        return Result('unavailable', message='Set a security contact or review the custom root alias before changing forwarding.', exit_code=3)
+        return Result('unavailable', message='Use system security-contact set to choose an address or review the custom root alias.', exit_code=3)
     desired = args.state == 'enable'
     if (current['state'] == 'enabled') == desired:
         return Result('ok', message='Mail forwarding already configured.')
@@ -581,6 +666,8 @@ def register(registry):
     registry.register(Command(('system', 'locale', 'set'), 'Set system locale', _locale_set, _locale_args, requires_root=True))
     registry.register(Command(('system', 'timezone', 'show'), 'Show system time zone', _timezone_show))
     registry.register(Command(('system', 'timezone', 'set'), 'Set system time zone', _timezone_set, _timezone_args, requires_root=True))
+    registry.register(Command(('system', 'security-contact', 'show'), 'Show the security notification contact', _contact_show, requires_root=True))
+    registry.register(Command(('system', 'security-contact', 'set'), 'Set the security notification contact', _contact_set, _contact_args, requires_root=True))
     registry.register(Command(('system', 'mail-forwarding', 'show'), 'Show system mail forwarding', _mail_show))
     registry.register(Command(('system', 'mail-forwarding', 'set'), 'Set system mail forwarding', _mail_set, _mail_args, requires_root=True))
     registry.register(Command(('system', 'keyboard', 'show'), 'Show keyboard configuration', _keyboard_show))
