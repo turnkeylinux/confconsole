@@ -234,6 +234,13 @@ class RenewalCleanupTests(unittest.TestCase):
         self.assertEqual(2, state['events'].count('restart pure-ftpd.service'))
         self.assertTrue(state['ftp_active'])
 
+    def test_webmin_failure_rolls_back_without_restarting_active_ftp(self):
+        result, state = self.run_wrapper(ftp_active=True, fail_activation=True)
+        self.assertEqual(75, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(self.originals, self.snapshot())
+        self.assertNotIn('restart pure-ftpd.service', state['events'])
+        self.assertTrue(state['ftp_active'])
+
     def test_failed_renewal_does_not_restart_ftp_before_activation(self):
         result, state = self.run_wrapper(fail=True, ftp_active=True)
         self.assertNotEqual(0, result.returncode)

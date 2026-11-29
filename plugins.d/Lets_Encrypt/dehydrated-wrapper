@@ -260,13 +260,6 @@ restore_webmin_chain() {
 
 activate_certificates() {
     local failed=0
-    if [[ "${1:-}" != rollback && -f "$TKL_COMBINED" &&
-          /etc/ssl/private/pure-ftpd.pem -ef "$TKL_COMBINED" ]] &&
-        { [[ ! -f "$CERT_BACKUP/${TKL_COMBINED##*/}" ]] ||
-          ! cmp -s "$TKL_COMBINED" "$CERT_BACKUP/${TKL_COMBINED##*/}"; } &&
-        systemctl is-active --quiet pure-ftpd.service; then
-        FTPS_RESTART_ATTEMPTED=1
-    fi
     if [[ "$WEBSERVER" == "tomcat"* ]]; then
         update_tomcat_cert=/usr/lib/inithooks/firstboot.d/16tomcat-sslcert
         if [[ -x "$update_tomcat_cert" ]]; then
@@ -277,7 +270,14 @@ activate_certificates() {
     fi
     # shellcheck disable=SC2086
     restart_servers $WEBSERVER $SERVICES_TO_RESTART || failed=1
-    if [[ "$FTPS_RESTART_ATTEMPTED" == 1 ]]; then
+    if [[ "${1:-}" == rollback && "$FTPS_RESTART_ATTEMPTED" == 1 ]]; then
+        restart_servers pure-ftpd.service || failed=1
+    elif [[ "${1:-}" != rollback && "$failed" == 0 && -f "$TKL_COMBINED" &&
+            /etc/ssl/private/pure-ftpd.pem -ef "$TKL_COMBINED" ]] &&
+        { [[ ! -f "$CERT_BACKUP/${TKL_COMBINED##*/}" ]] ||
+          ! cmp -s "$TKL_COMBINED" "$CERT_BACKUP/${TKL_COMBINED##*/}"; } &&
+        systemctl is-active --quiet pure-ftpd.service; then
+        FTPS_RESTART_ATTEMPTED=1
         restart_servers pure-ftpd.service || failed=1
     fi
     return "$failed"
