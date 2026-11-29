@@ -50,9 +50,9 @@ HTTP_STARTED=0
 
 # space separated list of systemd services to restart
 SERVICES_TO_RESTART="webmin.service"
-# Keep the initial FTP service state for certificate rollback as well: a
-# failed restart can leave the service inactive before rollback starts.
-FTPS_WAS_ACTIVE=
+# Remember an attempted FTP activation so rollback can retry it even if a
+# failed restart leaves the service inactive.
+FTPS_RESTART_ATTEMPTED=0
 
 LICENSE=https://letsencrypt.org/repository/
 
@@ -260,12 +260,12 @@ restore_webmin_chain() {
 
 activate_certificates() {
     local failed=0
-    if [[ -z "$FTPS_WAS_ACTIVE" ]]; then
-        if systemctl is-active --quiet pure-ftpd.service; then
-            FTPS_WAS_ACTIVE=1
-        else
-            FTPS_WAS_ACTIVE=0
-        fi
+    if [[ "${1:-}" != rollback && -f "$TKL_COMBINED" &&
+          /etc/ssl/private/pure-ftpd.pem -ef "$TKL_COMBINED" ]] &&
+        { [[ ! -f "$CERT_BACKUP/${TKL_COMBINED##*/}" ]] ||
+          ! cmp -s "$TKL_COMBINED" "$CERT_BACKUP/${TKL_COMBINED##*/}"; } &&
+        systemctl is-active --quiet pure-ftpd.service; then
+        FTPS_RESTART_ATTEMPTED=1
     fi
     if [[ "$WEBSERVER" == "tomcat"* ]]; then
         update_tomcat_cert=/usr/lib/inithooks/firstboot.d/16tomcat-sslcert
@@ -277,7 +277,7 @@ activate_certificates() {
     fi
     # shellcheck disable=SC2086
     restart_servers $WEBSERVER $SERVICES_TO_RESTART || failed=1
-    if [[ "$FTPS_WAS_ACTIVE" == 1 ]]; then
+    if [[ "$FTPS_RESTART_ATTEMPTED" == 1 ]]; then
         restart_servers pure-ftpd.service || failed=1
     fi
     return "$failed"
@@ -303,7 +303,7 @@ clean_exit() {
     if [[ $EXIT_CODE -ne 0 ]]; then
         restore_certificates || EXIT_CODE=76
         restore_webmin_chain || EXIT_CODE=76
-        activate_certificates || EXIT_CODE=76
+        activate_certificates rollback || EXIT_CODE=76
     fi
     if [[ "$KEEP_BACKUP" != "1" ]]; then
         rm -f "$CERT_BACKUP/"{cert.crt,cert.key,cert.pem}
