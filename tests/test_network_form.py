@@ -13,8 +13,10 @@ class FormConsole:
         self.responses = iter(responses)
         self.forms = []
         self.messages = []
+        self.texts = []
 
     def form(self, title, text, fields, **options):
+        self.texts.append(text)
         self.forms.append((fields, options))
         response = next(self.responses)
         return ('ok', [field[3] for field in fields]) if response == 'retain' else response
@@ -43,6 +45,16 @@ class StaticNetworkFormTests(unittest.TestCase):
         self.assertEqual(len(console.forms[0][0]), 3)
         apply.assert_called_once_with('eth0', '192.0.2.10', '255.255.255.0',
                                       '192.0.2.1', [])
+
+    def test_pve_form_retains_effective_dns_on_retry(self):
+        invalid = ['192.0.2.10', '255.255.255.0', '198.51.100.1']
+        console, _, _ = self.run_form([('ok', invalid), ('cancel', [])], pve=True)
+        self.assertIn('Current DNS: 192.0.2.53', console.texts[1])
+
+    def test_pve_form_retains_effective_dns_on_apply_error(self):
+        console, _, _ = self.run_form(['retain', ('cancel', [])], pve=True,
+                                      apply_result='Apply failed')
+        self.assertIn('Current DNS: 192.0.2.53', console.texts[1])
 
     def test_retained_ipv6_resolver_passes_validation(self):
         resolver = '2001:4860:4860::8888'

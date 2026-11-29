@@ -533,6 +533,7 @@ class NetworkInterfaces:
         netmask: str,
         gateway: str | None = None,
         nameservers: list[str] | None = None,
+        preserve_dns: bool = False,
     ) -> None:
         """Set interface IPv4 method to static.
 
@@ -568,6 +569,9 @@ class NetworkInterfaces:
                 # drop any existing address/netmask/gateway/dns-nameservers
                 # first so that omitted optional fields don't linger
                 stripped = _strip_static_opts(stanza["options"])
+                if preserve_dns:
+                    stripped.extend(opt for opt in stanza["options"]
+                                    if opt[0] == "dns-nameservers")
                 ifconf_block[index]["options"] = _merge_iface_options(
                     stripped, new_conf_dict,
                 )
@@ -740,9 +744,10 @@ def set_static(
 ) -> str | None:
     """Set a static IPv4 for 'ifname'."""
     try:
-        if pve_managed_resolver() and nameservers:
+        pve_dns = pve_managed_resolver()
+        if pve_dns and nameservers:
             effective = _parse_resolv("/etc/resolv.conf")
-            if nameservers != effective:
+            if [ip_address(ns) for ns in nameservers] != [ip_address(ns) for ns in effective]:
                 return ("DNS is managed by Proxmox. Change the container's DNS "
                         "settings in Proxmox.")
         addr = str(IPv4.parse(addr))
@@ -757,7 +762,10 @@ def set_static(
         interfaces.read()
         interfaces.validate_write()
         backup_interfaces = interfaces.duplicate()
-        interfaces.set_static(ifname, addr, netmask, gw, nameservers)
+        if pve_dns:
+            interfaces.set_static(ifname, addr, netmask, gw, [], preserve_dns=True)
+        else:
+            interfaces.set_static(ifname, addr, netmask, gw, nameservers)
 
         ifdown(ifname, force=True)
         try:

@@ -11,6 +11,29 @@ import ifutil  # noqa: E402
 
 
 class NetworkApplyTests(unittest.TestCase):
+    def test_pve_static_preserves_interface_dns_for_later_opt_out(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'interfaces'
+            config.write_text('# UNCONFIGURED INTERFACES\nauto eth0\niface eth0 inet static\n'
+                              '    address 192.0.2.10\n    netmask 255.255.255.0\n'
+                              '    dns-nameservers 192.0.2.54\n')
+            with patch.object(ifutil.NetworkInterfaces, 'CONF_FILE', str(config)), \
+                 patch.object(ifutil, 'pve_managed_resolver', return_value=True), \
+                 patch.object(ifutil, 'ifdown'), patch.object(ifutil, 'ifup'), \
+                 patch.object(ifutil, 'sleep'), \
+                 patch.object(ifutil, 'InterfaceInfo', return_value=SimpleNamespace(address='192.0.2.12')):
+                self.assertIsNone(ifutil.set_static('eth0', '192.0.2.12', '255.255.255.0', '', []))
+            self.assertIn('dns-nameservers 192.0.2.54', config.read_text())
+
+    def test_pve_accepts_equivalent_ipv6_resolver(self):
+        with patch.object(ifutil, 'pve_managed_resolver', return_value=True), \
+             patch.object(ifutil, '_parse_resolv', return_value=['2001:db8:0:0::53']), \
+             patch.object(ifutil, 'NetworkInterfaces') as interfaces, \
+             patch.object(ifutil, 'ifdown'), patch.object(ifutil, 'ifup'), \
+             patch.object(ifutil, 'sleep'), \
+             patch.object(ifutil, 'InterfaceInfo', return_value=SimpleNamespace(address='192.0.2.12')):
+            self.assertIsNone(ifutil.set_static('eth0', '192.0.2.12', '255.255.255.0', '', ['2001:db8::53']))
+            self.assertTrue(interfaces.return_value.set_static.call_args.kwargs['preserve_dns'])
     def test_pve_marker_identifies_managed_regular_file(self):
         data = '# --- BEGIN PVE ---\nnameserver 192.0.2.53\n# --- END PVE ---\n'
         with patch.object(ifutil.os.path, 'islink', return_value=False), \

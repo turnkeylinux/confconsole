@@ -2062,6 +2062,7 @@ class TurnkeyConsole:
             )
 
         pve_dns = ifutil.pve_managed_resolver()
+        effective_dns = nameservers
         value = [addr, netmask, gateway]
         if not pve_dns:
             value.extend(nameservers)
@@ -2094,7 +2095,7 @@ class TurnkeyConsole:
             text = f"Static IP configuration ({self.ifname})"
             if pve_dns:
                 text += ("\nDNS is managed in Proxmox container settings.\n"
-                         "Current DNS: " + (", ".join(nameservers) or "not set"))
+                         "Current DNS: " + (", ".join(effective_dns) or "not set"))
             retcode, input = self.console.form(
                 "Network settings", text, fields, autosize=True
             )

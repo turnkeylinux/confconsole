@@ -74,6 +74,15 @@ class NetworkCommandTests(unittest.TestCase):
         self.assertEqual(1, result.exit_code)
         self.backend.set_static.assert_called_once_with('eth0', '192.0.2.1', '255.255.255.0', '', ['2001:db8::1'])
 
+    def test_pve_equivalent_ipv6_dns_is_a_noop(self):
+        self.backend.get_ifmethod.return_value = 'static'
+        self.backend.pve_managed_resolver.return_value = True
+        self.backend.get_ipconf = Mock(return_value=('192.0.2.1', '255.255.255.0', '', ['2001:db8:0:0::53']))
+        result = self.run_command('static', 'eth0', '--address', '192.0.2.1', '--netmask', '255.255.255.0',
+                                  '--dns', '2001:db8::53', '--yes')
+        self.assertEqual(0, result.exit_code)
+        self.backend.set_static.assert_not_called()
+
     def test_retry_dhcp_after_failed_apply_even_if_configured(self):
         self.backend.get_ifmethod.return_value = 'dhcp'
         self.backend.set_dhcp.side_effect = ['DHCP failed', None]
