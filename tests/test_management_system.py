@@ -53,6 +53,22 @@ class SystemTests(unittest.TestCase):
             self.assertEqual('http://proxy.example:8080', shown.data['url'])
             self.assertNotIn('secret', str(shown))
 
+    def test_proxy_argument_accepts_only_urls_without_credentials(self):
+        from types import SimpleNamespace
+        self.context.stdin = io.StringIO('unused\n')
+        with patch.object(system, '_plugin', return_value=SimpleNamespace(CONF='/nonexistent/apt-proxy')), \
+             patch.object(system, '_write_proxy') as write:
+            result = self.registry.dispatch(['network', 'proxy', 'set', 'https://proxy.example:8080'], self.context)
+            self.assertEqual(0, result.exit_code)
+            write.assert_called_once_with('https://proxy.example:8080')
+            result = self.registry.dispatch(['network', 'proxy', 'set', 'http://user:secret@proxy.example'], self.context)
+            self.assertEqual(2, result.exit_code)
+            self.assertIn('standard input', result.message)
+            self.assertNotIn('user:secret', result.message)
+            write.assert_called_once()
+            self.assertIn('[URL]', self.registry.dispatch(['network', 'proxy', 'set', '?'], self.context).message)
+        self.assertEqual(0, self.context.stdin.tell())
+
     def test_proxy_show_uses_last_same_line_assignment_without_disclosing_credentials(self):
         import json
         import turnkey

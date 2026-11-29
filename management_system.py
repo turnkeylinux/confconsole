@@ -168,17 +168,23 @@ def _write_proxy(proxy):
             os.unlink(filename)
 
 
+def _parse_proxy_url(proxy):
+    parsed = urlsplit(proxy)
+    if (not proxy or len(proxy) > 4096 or re.search(r'[\x00-\x20"\\]', proxy)
+            or parsed.scheme not in ('http', 'https') or not parsed.hostname
+            or parsed.query or parsed.fragment or parsed.port == 0):
+        raise ValueError()
+    return parsed
+
+
 def _proxy_set(args, ctx):
     try:
-        proxy = _read_proxy(ctx)
-        parsed = urlsplit(proxy)
-        if (not proxy or len(proxy) > 4096 or re.search(r'[\x00-\x20"\\]', proxy)
-                or parsed.scheme not in ('http', 'https') or not parsed.hostname
-                or parsed.query or parsed.fragment or parsed.port == 0):
-            raise ValueError()
-        parsed.port
+        proxy = args.url if args.url is not None else _read_proxy(ctx)
+        parsed = _parse_proxy_url(proxy)
     except ValueError:
         return Result('error', message='Invalid proxy URL or secure input unavailable.', exit_code=2)
+    if args.url is not None and '@' in parsed.netloc:
+        return Result('error', message='Run network proxy set without a URL to supply proxy credentials through standard input.', exit_code=2)
     try:
         target = Path(_plugin('Proxy_Settings/apt.py').CONF)
         if target.is_file() and not target.is_symlink():
@@ -189,6 +195,20 @@ def _proxy_set(args, ctx):
     except OSError:
         return Result('error', message='Could not write APT proxy configuration.', exit_code=1)
     return Result('ok', message='APT proxy updated.')
+
+
+def _proxy_arg(parser):
+    from argparse import ArgumentTypeError
+
+    def proxy_url(value):
+        try:
+            _parse_proxy_url(value)
+        except ValueError:
+            raise ArgumentTypeError('Enter an HTTP or HTTPS proxy URL.') from None
+        return value
+
+    parser.add_argument('url', nargs='?', metavar='URL', type=proxy_url,
+                        help='Proxy URL without credentials (omit to read from protected standard input)')
 
 
 def _proxy_clear(args, ctx):
@@ -553,7 +573,7 @@ def register(registry):
     registry.register(Command(('console', 'autostart', 'set'), 'Set Confconsole autostart', _auto_set, _auto_args))
 
     registry.register(Command(('network', 'proxy', 'show'), 'Show APT proxy', _proxy_show))
-    registry.register(Command(('network', 'proxy', 'set'), 'Read an APT proxy URL from standard input', _proxy_set, requires_root=True))
+    registry.register(Command(('network', 'proxy', 'set'), 'Set the APT proxy URL', _proxy_set, _proxy_arg, requires_root=True))
     registry.register(Command(('network', 'proxy', 'clear'), 'Disable APT proxy', _proxy_clear, _yes, requires_root=True))
     registry.register(Command(('updates', 'strategy', 'show'), 'Show automatic update strategy', _strategy_show))
     registry.register(Command(('updates', 'strategy', 'set'), 'Set automatic update strategy', _strategy_set, _strategy_args, requires_root=True))

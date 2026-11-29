@@ -45,15 +45,19 @@ change. Check the command's help for its inputs and effect before confirming.
 Network changes can interrupt a remote session; arrange another way back into
 the server before applying them.
 
+Set a proxy URL without credentials with `sudo turnkey network proxy set http://proxy.example:8080`.
+For a URL with credentials, run `sudo turnkey network proxy set` and enter it
+at the hidden prompt or provide it through protected standard input.
+
 ## Connect to the Hub
 
 Run `sudo turnkey hub connect`. The command returns an approval URL and a
 connection code. Open the URL, approve the connection in the Hub, then return
-to the server and run `sudo turnkey hub poll`. In the console, `hub poll`
-prompts for the code with terminal echo disabled. For one-shot use, supply the
-code through standard input. `hub pending` shows a pending request; if it has
-expired or been denied, start again. Use `hub reconnect --yes` when you intend
-to start a new connection.
+to the server and run `sudo turnkey hub poll CODE` with the displayed code.
+Run `hub poll` without the code to enter it at a visible terminal prompt or
+supply it through standard input. `hub pending` shows a pending request.
+If the request expired or was denied, start again. Use `hub reconnect --yes`
+when you intend to start a new connection.
 
 `hub status` reads the local status snapshot. `hub status --refresh` contacts
 the Hub to refresh it. `hub email use-hub`, `hub email test RECIPIENT`, and

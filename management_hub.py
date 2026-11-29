@@ -1,8 +1,8 @@
 """Management commands for the existing Hub service helper."""
+from argparse import ArgumentTypeError
 import json
 import re
 import subprocess
-import termios
 from management_registry import Command, Result
 from management_system import _confirm, _yes
 import management_status
@@ -55,7 +55,7 @@ def _pair_result(raw):
             value = raw.get(field)
             if type(value) is int and 0 <= value <= 3600:
                 data[field] = value
-        return Result('pending', data=data, message='Approve the request in the Hub, then poll with its connection code.', exit_code=2)
+        return Result('pending', data=data, message='Approve the request in the Hub, then run hub poll CODE with the connection code.', exit_code=2)
     return Result('error', message='The Hub returned an invalid connection status.', exit_code=1)
 
 
@@ -94,28 +94,24 @@ def _pending(args, ctx):
 
 
 def _read_code(ctx):
-    if not ctx.stdin.isatty():
-        return ctx.stdin.readline(65).strip()
-    fd = ctx.stdin.fileno()
-    old = termios.tcgetattr(fd)
-    hidden = old[:]
-    hidden[3] &= ~termios.ECHO
-    termios.tcsetattr(fd, termios.TCSANOW, hidden)
-    try:
+    terminal = ctx.stdin.isatty()
+    if terminal:
         print('Connection code: ', end='', file=ctx.stderr, flush=True)
+    try:
         return ctx.stdin.readline(65).strip()
-    finally:
-        termios.tcsetattr(fd, termios.TCSANOW, old)
-        print(file=ctx.stderr)
+    except KeyboardInterrupt:
+        if terminal:
+            print(file=ctx.stderr)
+        raise
 
 
 def _poll(args, ctx):
     try:
-        code = _read_code(ctx)
-    except (OSError, ValueError, termios.error):
-        return Result('error', message='Cannot securely read the connection code.', exit_code=1)
+        code = args.code if args.code is not None else _read_code(ctx)
+    except (OSError, ValueError):
+        return Result('error', message='Cannot read the connection code.', exit_code=1)
     if not _CODE.fullmatch(code):
-        return Result('error', message='Enter the connection code on standard input.', exit_code=2)
+        return Result('error', message='Use hub poll CODE or supply the connection code on standard input. The format is XXXX-XXXX.', exit_code=2)
     raw, error = _call(['connect', '--poll', '--background', '--expected-code-stdin'], code + '\n')
     return error or _pair_result(raw)
 
@@ -198,6 +194,16 @@ def _refresh_arg(parser):
     parser.add_argument('--refresh', action='store_true', help='Refresh service state from the Hub')
 
 
+def _poll_arg(parser):
+    def connection_code(value):
+        if not _CODE.fullmatch(value):
+            raise ArgumentTypeError('Use a connection code in the form XXXX-XXXX.')
+        return value
+
+    parser.add_argument('code', nargs='?', metavar='CODE', type=connection_code,
+                        help='Connection code from hub connect (default: read from standard input)')
+
+
 def _recipient_arg(parser):
     parser.add_argument('recipient', help='Test email recipient')
 
@@ -222,7 +228,7 @@ def register(registry):
     registry.register(Command(('hub', 'connect'), 'Start or resume a Hub connection', _interruptible(_start), requires_root=True))
     registry.register(Command(('hub', 'reconnect'), 'Start a new Hub connection', _interruptible(_reconnect), _yes, requires_root=True))
     registry.register(Command(('hub', 'pending'), 'Show the pending connection request', _interruptible(_pending), requires_root=True))
-    registry.register(Command(('hub', 'poll'), 'Check approval; read the connection code from standard input', _interruptible(_poll), requires_root=True))
+    registry.register(Command(('hub', 'poll'), 'Check approval with the connection code', _interruptible(_poll), _poll_arg, requires_root=True))
     registry.register(Command(('hub', 'status'), 'Show Hub connection and service state', _interruptible(_status), _refresh_arg, requires_root=True))
     registry.register(Command(('hub', 'email', 'use-hub'), 'Select Hub email delivery', _interruptible(_use_hub), requires_root=True))
     registry.register(Command(('hub', 'email', 'test'), 'Send a test email', _interruptible(_test), _recipient_arg, requires_root=True))

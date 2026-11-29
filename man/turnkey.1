@@ -94,9 +94,13 @@ Configure DHCP, clear configuration, or choose the displayed interface.
 .BI "network interface static " INTERFACE " \-\-address ADDRESS \-\-netmask NETMASK"
 Configure a static address; command help lists gateway and DNS options.
 .TP
-.B network proxy show|set|clear
-Inspect, set or clear the APT proxy. The set command reads the proxy URL from
-standard input.
+.B network proxy show|clear
+Inspect or clear the APT proxy.
+.TP
+.BI "network proxy set [" URL "]"
+Set the APT proxy. Supply a URL without credentials as an argument. For a
+URL with credentials, omit the argument and use protected standard input or
+the hidden terminal prompt.
 .PP
 Network changes can interrupt remote access; arrange another way to reach the
 server before applying them.
@@ -145,9 +149,9 @@ to change it.
 Start, inspect, poll or restart a Hub connection. Run
 .BR "hub connect" ,
 open the returned URL and approve the connection, then return and run
-.BR "hub poll" .
-In the console, polling prompts for the connection code; in one-shot use,
-supply it on standard input.
+.BR "hub poll CODE" .
+Omit the code to enter it at a visible terminal prompt or supply it on
+standard input.
 .TP
 .B hub status
 Show the local connection and service status. Add

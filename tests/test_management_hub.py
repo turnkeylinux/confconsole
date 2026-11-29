@@ -66,7 +66,7 @@ class HubCommandsTest(unittest.TestCase):
             self.assertEqual('pending', self.dispatch('hub', 'reconnect', '--yes').status)
             call.assert_called_once_with(['connect', '--start'])
 
-    def test_poll_uses_protected_stdin_and_handles_replaced_denied_expired(self):
+    def test_poll_uses_stdin_and_handles_replaced_denied_expired(self):
         for state in ('pending', 'expired', 'denied', 'replaced'):
             self.ctx.stdin = io.StringIO('ABCD-1234\n')
             with self.subTest(state=state), patch.object(hub, '_call', return_value=({'status': state}, None)) as call:
@@ -75,7 +75,15 @@ class HubCommandsTest(unittest.TestCase):
                 self.assertNotIn('ABCD-1234', str(call.call_args.args[0]))
                 self.assertEqual('ABCD-1234\n', call.call_args.args[1])
 
-    def test_poll_terminal_echo_disabled_before_prompt_and_restored(self):
+    def test_poll_argument_takes_precedence_over_stdin(self):
+        self.ctx.stdin = io.StringIO('UNUSED\n')
+        with patch.object(hub, '_call', return_value=({'status': 'pending'}, None)) as call:
+            self.assertEqual('pending', self.dispatch('hub', 'poll', 'ABCD-1234').status)
+            self.assertIn('[CODE]', self.dispatch('hub', 'poll', '?').message)
+        self.assertEqual(0, self.ctx.stdin.tell())
+        call.assert_called_once_with(['connect', '--poll', '--background', '--expected-code-stdin'], 'ABCD-1234\n')
+
+    def test_poll_leaves_terminal_echo_on(self):
         import os, pty, termios
         master, slave = pty.openpty()
         class Input:
@@ -96,8 +104,8 @@ class HubCommandsTest(unittest.TestCase):
         try:
             with self.assertRaises(KeyboardInterrupt):
                 hub._read_code(context)
-            self.assertFalse(incoming.echo_during_read)
-            self.assertFalse(output.echo_at_prompt)
+            self.assertTrue(incoming.echo_during_read)
+            self.assertTrue(output.echo_at_prompt)
             self.assertEqual(original, termios.tcgetattr(slave))
         finally:
             os.close(master)
