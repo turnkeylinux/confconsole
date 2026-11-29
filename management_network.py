@@ -116,6 +116,8 @@ def _apply(method):
             values = (args.address, args.netmask, args.gateway, addresses)
         if method == 'static' and ifutil.get_ifmethod(name) == 'static':
             current_addr, current_mask, current_gateway, current_dns = ifutil.get_ipconf(name, True)
+            if not args.dns and ifutil.pve_managed_resolver():
+                current_dns = []  # DNS is outside this command's control.
             if (current_addr, current_mask, current_gateway or '', current_dns) == values:
                 return Result('ok', message='Network configuration already selected.')
         if not _confirm(args, ctx, f'Changing {name}'):

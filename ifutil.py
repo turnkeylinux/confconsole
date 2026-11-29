@@ -612,7 +612,22 @@ def _parse_resolv(path: str) -> list[str]:
     return nameservers
 
 
+def pve_managed_resolver() -> bool:
+    """Identify the resolver section managed by the Proxmox container host."""
+    path = "/etc/resolv.conf"
+    if os.path.islink(path) or exists("/etc/.pve-ignore.resolv.conf"):
+        return False
+    try:
+        with open(path) as fob:
+            lines = {line.strip() for line in fob}
+        return "# --- BEGIN PVE ---" in lines and "# --- END PVE ---" in lines
+    except FileNotFoundError:
+        return False
+
+
 def get_nameservers(ifname: str) -> list[str]:
+    if pve_managed_resolver():
+        return _parse_resolv("/etc/resolv.conf")
     # /etc/network/interfaces
     interfaces = NetworkInterfaces()
     interfaces.read()
@@ -725,6 +740,11 @@ def set_static(
 ) -> str | None:
     """Set a static IPv4 for 'ifname'."""
     try:
+        if pve_managed_resolver() and nameservers:
+            effective = _parse_resolv("/etc/resolv.conf")
+            if nameservers != effective:
+                return ("DNS is managed by Proxmox. Change the container's DNS "
+                        "settings in Proxmox.")
         addr = str(IPv4.parse(addr))
         netmask = str(IPv4.parse(netmask))
         # gateway is optional (e.g. a secondary NIC or an isolated network);

@@ -2061,14 +2061,16 @@ class TurnkeyConsole:
                 autosize=True,
             )
 
+        pve_dns = ifutil.pve_managed_resolver()
         value = [addr, netmask, gateway]
-        value.extend(nameservers)
+        if not pve_dns:
+            value.extend(nameservers)
 
         # include minimum 2 nameserver fields and 1 blank one
-        if len(value) < 4:
+        if not pve_dns and len(value) < 4:
             value.append("")
 
-        if value[-1]:
+        if not pve_dns and value[-1]:
             value.append("")
 
         field_width = min(30, max(15, (get_terminal_size().columns - 10) // 2))
@@ -2090,6 +2092,9 @@ class TurnkeyConsole:
                 format_fields(pre_fields)
             )
             text = f"Static IP configuration ({self.ifname})"
+            if pve_dns:
+                text += ("\nDNS is managed in Proxmox container settings.\n"
+                         "Current DNS: " + (", ".join(nameservers) or "not set"))
             retcode, input = self.console.form(
                 "Network settings", text, fields, autosize=True
             )
@@ -2104,7 +2109,7 @@ class TurnkeyConsole:
             input = value.copy()
 
             # unconfigure the nic if all entries are empty
-            if not input[0] and not input[1] and not input[2] and not input[3]:
+            if not any(input):
                 ifutil.unconfigure_if(self.ifname)
                 break
 

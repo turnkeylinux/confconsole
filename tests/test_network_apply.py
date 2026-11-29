@@ -4,13 +4,34 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, mock_open
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ifutil  # noqa: E402
 
 
 class NetworkApplyTests(unittest.TestCase):
+    def test_pve_marker_identifies_managed_regular_file(self):
+        data = '# --- BEGIN PVE ---\nnameserver 192.0.2.53\n# --- END PVE ---\n'
+        with patch.object(ifutil.os.path, 'islink', return_value=False), \
+             patch.object(ifutil, 'exists', return_value=False), \
+             patch('builtins.open', mock_open(read_data=data)):
+            self.assertTrue(ifutil.pve_managed_resolver())
+
+    def test_pve_ignore_preserves_guest_ownership(self):
+        with patch.object(ifutil.os.path, 'islink', return_value=False), \
+             patch.object(ifutil, 'exists', return_value=True):
+            self.assertFalse(ifutil.pve_managed_resolver())
+
+    def test_pve_dns_conflict_stops_before_network_change(self):
+        with patch.object(ifutil, 'pve_managed_resolver', return_value=True), \
+             patch.object(ifutil, '_parse_resolv', return_value=['192.0.2.53']), \
+             patch.object(ifutil, 'ifdown') as down:
+            result = ifutil.set_static('eth0', '192.0.2.12', '255.255.255.0',
+                                       '192.0.2.1', ['192.0.2.54'])
+        self.assertIn('DNS is managed by Proxmox', result)
+        down.assert_not_called()
+
     def test_checked_force_reports_process_failure(self):
         failure = subprocess.CompletedProcess([], 1, '', 'resolver update failed')
         with patch.object(ifutil.subprocess, 'run', return_value=failure) as run:
@@ -59,6 +80,7 @@ class NetworkApplyTests(unittest.TestCase):
         interfaces = Mock()
         failure = subprocess.CompletedProcess([], 1, '', 'resolver update failed')
         with patch.object(ifutil, 'ifdown'), \
+             patch.object(ifutil, 'pve_managed_resolver', return_value=False), \
              patch.object(ifutil, 'NetworkInterfaces', return_value=interfaces), \
              patch.object(ifutil, 'sleep'), \
              patch.object(ifutil.subprocess, 'run', return_value=failure), \
@@ -73,6 +95,7 @@ class NetworkApplyTests(unittest.TestCase):
         interfaces = Mock()
         success = subprocess.CompletedProcess([], 0, '', '')
         with patch.object(ifutil, 'ifdown'), \
+             patch.object(ifutil, 'pve_managed_resolver', return_value=False), \
              patch.object(ifutil, 'NetworkInterfaces', return_value=interfaces), \
              patch.object(ifutil, 'sleep'), \
              patch.object(ifutil.subprocess, 'run', return_value=success), \

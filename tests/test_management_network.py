@@ -15,6 +15,7 @@ class NetworkCommandTests(unittest.TestCase):
         self.context = Context(io.StringIO(), io.StringIO(), io.StringIO())
         self.backend = types.SimpleNamespace(set_dhcp=Mock(return_value=None),
                                              get_ifmethod=Mock(return_value=None),
+                                             pve_managed_resolver=Mock(return_value=False),
                                              set_static=Mock(return_value=None),
                                              unconfigure_if=Mock(return_value=None))
         self.modules = patch.dict('sys.modules', {'ifutil': self.backend})

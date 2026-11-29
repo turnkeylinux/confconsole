@@ -24,18 +24,25 @@ class FormConsole:
 
 
 class StaticNetworkFormTests(unittest.TestCase):
-    def run_form(self, responses, resolvers=None, columns=80, apply_result=None):
+    def run_form(self, responses, resolvers=None, columns=80, apply_result=None, pve=False):
         ui = confconsole.TurnkeyConsole.__new__(confconsole.TurnkeyConsole)
         ui.ifname = 'eth0'
         ui.console = FormConsole(responses)
         current = ('192.0.2.10', '255.255.255.0', '192.0.2.1',
                    resolvers or ['192.0.2.53'])
         with patch.object(confconsole.ifutil, 'get_ipconf', return_value=current), \
+             patch.object(confconsole.ifutil, 'pve_managed_resolver', return_value=pve), \
              patch.object(confconsole.ifutil, 'set_static', return_value=apply_result) as apply, \
              patch.object(confconsole, 'get_terminal_size', return_value=os.terminal_size((columns, 24))), \
              patch.dict(os.environ, {}, clear=True):
             result = ui._ifconf_staticip()
         return ui.console, apply, result
+
+    def test_pve_form_keeps_host_dns_out_of_editable_fields(self):
+        console, apply, _ = self.run_form(['retain'], pve=True)
+        self.assertEqual(len(console.forms[0][0]), 3)
+        apply.assert_called_once_with('eth0', '192.0.2.10', '255.255.255.0',
+                                      '192.0.2.1', [])
 
     def test_retained_ipv6_resolver_passes_validation(self):
         resolver = '2001:4860:4860::8888'
