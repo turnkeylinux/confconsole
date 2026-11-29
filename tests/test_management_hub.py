@@ -2,7 +2,7 @@ import io
 import json
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import management_hub as hub
 from management_registry import Context, Registry
@@ -46,7 +46,6 @@ class HubCommandsTest(unittest.TestCase):
         self.assertEqual(['connect', '--start', '--resume'], call.call_args.args[0])
 
     def test_connected_but_provisioning_is_pending(self):
-        self.ctx.stdin = io.StringIO('ABCD-1234\n')
         with patch.object(hub, '_call', return_value=({'connection_status': 'linked', 'setup_pending': True}, None)):
             result = self.dispatch('hub', 'poll')
         self.assertEqual(('pending', 2), (result.status, result.exit_code))
@@ -66,24 +65,36 @@ class HubCommandsTest(unittest.TestCase):
             self.assertEqual('pending', self.dispatch('hub', 'reconnect', '--yes').status)
             call.assert_called_once_with(['connect', '--start'])
 
-    def test_poll_uses_stdin_and_handles_replaced_denied_expired(self):
+    def test_poll_checks_current_request_without_reading_stdin(self):
+        self.ctx.stdin = Mock()
+        with patch.object(hub, '_call', return_value=({'status': 'pending'}, None)) as call:
+            result = self.dispatch('hub', 'poll')
+        call.assert_called_once_with(['connect', '--poll', '--background'])
+        self.ctx.stdin.readline.assert_not_called()
+        self.assertEqual('', self.ctx.stderr.getvalue())
+        self.assertEqual(('pending', 2), (result.status, result.exit_code))
+        self.assertIn('then run hub poll.', result.message)
+
+    def test_explicit_stdin_guard_handles_replaced_denied_expired(self):
         for state in ('pending', 'expired', 'denied', 'replaced'):
             self.ctx.stdin = io.StringIO('ABCD-1234\n')
             with self.subTest(state=state), patch.object(hub, '_call', return_value=({'status': state}, None)) as call:
-                result = self.dispatch('hub', 'poll')
+                result = self.dispatch('hub', 'poll', '--code-stdin')
                 self.assertEqual('pending' if state == 'pending' else 'error', result.status)
                 self.assertNotIn('ABCD-1234', str(call.call_args.args[0]))
                 self.assertEqual('ABCD-1234\n', call.call_args.args[1])
 
-    def test_poll_argument_takes_precedence_over_stdin(self):
+    def test_poll_argument_needs_no_stdin_and_conflicts_with_stdin_option(self):
         self.ctx.stdin = io.StringIO('UNUSED\n')
         with patch.object(hub, '_call', return_value=({'status': 'pending'}, None)) as call:
             self.assertEqual('pending', self.dispatch('hub', 'poll', 'ABCD-1234').status)
             self.assertIn('[CODE]', self.dispatch('hub', 'poll', '?').message)
+            self.assertIn('--code-stdin', self.dispatch('hub', 'poll', '?').message)
+            self.assertEqual('error', self.dispatch('hub', 'poll', 'ABCD-1234', '--code-stdin').status)
         self.assertEqual(0, self.ctx.stdin.tell())
         call.assert_called_once_with(['connect', '--poll', '--background', '--expected-code-stdin'], 'ABCD-1234\n')
 
-    def test_poll_leaves_terminal_echo_on(self):
+    def test_explicit_code_input_leaves_terminal_echo_on(self):
         import os, pty, termios
         master, slave = pty.openpty()
         class Input:
@@ -114,12 +125,12 @@ class HubCommandsTest(unittest.TestCase):
     def test_invalid_poll_input_never_calls_helper(self):
         self.ctx.stdin = io.StringIO('secret-invalid\n')
         with patch.object(hub, '_call') as call:
-            result = self.dispatch('hub', 'poll')
+            result = self.dispatch('hub', 'poll', '--code-stdin')
         call.assert_not_called()
+        self.assertEqual(2, result.exit_code)
         self.assertNotIn('secret-invalid', str(result))
 
     def test_linked_poll_and_use_hub_do_not_echo_secrets(self):
-        self.ctx.stdin = io.StringIO('ABCD-1234\n')
         with patch.object(hub, '_call', return_value=({'connection_status': 'linked', 'control_secret': 'secret'}, None)):
             result = self.dispatch('hub', 'poll')
         self.assertEqual('linked', result.data['state'])

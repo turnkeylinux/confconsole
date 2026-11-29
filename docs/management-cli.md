@@ -53,11 +53,13 @@ at the hidden prompt or provide it through protected standard input.
 
 Run `sudo turnkey hub connect`. The command returns an approval URL and a
 connection code. Open the URL, approve the connection in the Hub, then return
-to the server and run `sudo turnkey hub poll CODE` with the displayed code.
-Run `hub poll` without the code to enter it at a visible terminal prompt or
-supply it through standard input. `hub pending` shows a pending request.
-If the request expired or was denied, start again. Use `hub reconnect --yes`
-when you intend to start a new connection.
+to the server and run `sudo turnkey hub poll` to check the current request.
+`hub pending` shows its approval URL and code. If the request expired or was
+denied, use `sudo turnkey hub reconnect --yes` to start again.
+
+Use `hub poll CODE` when you want to check that the current request still has
+the code you approved. To supply that check through standard input, use
+`hub poll --code-stdin`.
 
 `hub status` reads the local status snapshot. `hub status --refresh` contacts
 the Hub to refresh it. `hub email use-hub`, `hub email test RECIPIENT`, and

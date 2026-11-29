@@ -160,9 +160,14 @@ to change it.
 Start, inspect, poll or restart a Hub connection. Run
 .BR "hub connect" ,
 open the returned URL and approve the connection, then return and run
-.BR "hub poll CODE" .
-Omit the code to enter it at a visible terminal prompt or supply it on
-standard input.
+.BR "hub poll" .
+Use
+.BI "hub poll " CODE
+to check that the current request still has the code you approved. Add
+.B --code-stdin
+in place of
+.I CODE
+to read the expected code from standard input.
 .TP
 .B hub status
 Show the local connection and service status. Add

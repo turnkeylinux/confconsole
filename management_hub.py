@@ -30,8 +30,12 @@ def _call(arguments, payload=None):
 
 def _pair_result(raw):
     status = raw.get('status')
-    if status in ('expired', 'denied', 'replaced'):
-        return Result('error', data={'state': status}, message='The connection request ' + status + '. Start a new request.', exit_code=1)
+    if status == 'replaced':
+        return Result('error', data={'state': status}, message='The connection request was replaced. Use hub pending to see the current request.', exit_code=1)
+    if status == 'denied':
+        return Result('error', data={'state': status}, message='The Hub denied the connection request. Use hub reconnect to start again.', exit_code=1)
+    if status == 'expired':
+        return Result('error', data={'state': status}, message='The connection request expired or is no longer pending. Use hub status to check the connection.', exit_code=1)
     if status == 'idle':
         return Result('ok', data={'state': 'idle'}, message='No connection request is pending.')
     if raw.get('connection_status') == 'linked':
@@ -55,7 +59,7 @@ def _pair_result(raw):
             value = raw.get(field)
             if type(value) is int and 0 <= value <= 3600:
                 data[field] = value
-        return Result('pending', data=data, message='Approve the request in the Hub, then run hub poll CODE with the connection code.', exit_code=2)
+        return Result('pending', data=data, message='Approve the request in the Hub, then run hub poll.', exit_code=2)
     return Result('error', message='The Hub returned an invalid connection status.', exit_code=1)
 
 
@@ -106,13 +110,19 @@ def _read_code(ctx):
 
 
 def _poll(args, ctx):
-    try:
-        code = args.code if args.code is not None else _read_code(ctx)
-    except (OSError, ValueError):
-        return Result('error', message='Cannot read the connection code.', exit_code=1)
-    if not _CODE.fullmatch(code):
-        return Result('error', message='Use hub poll CODE or supply the connection code on standard input. The format is XXXX-XXXX.', exit_code=2)
-    raw, error = _call(['connect', '--poll', '--background', '--expected-code-stdin'], code + '\n')
+    arguments = ['connect', '--poll', '--background']
+    code = args.code
+    if args.code_stdin:
+        try:
+            code = _read_code(ctx)
+        except (OSError, ValueError):
+            return Result('error', message='Cannot read the connection code.', exit_code=1)
+        if not _CODE.fullmatch(code):
+            return Result('error', message='Supply a connection code in the form XXXX-XXXX.', exit_code=2)
+    if code is None:
+        raw, error = _call(arguments)
+    else:
+        raw, error = _call([*arguments, '--expected-code-stdin'], code + '\n')
     return error or _pair_result(raw)
 
 
@@ -200,8 +210,11 @@ def _poll_arg(parser):
             raise ArgumentTypeError('Use a connection code in the form XXXX-XXXX.')
         return value
 
-    parser.add_argument('code', nargs='?', metavar='CODE', type=connection_code,
-                        help='Connection code from hub connect (default: read from standard input)')
+    expected = parser.add_mutually_exclusive_group()
+    expected.add_argument('code', nargs='?', metavar='CODE', type=connection_code,
+                          help='Check that the current request still has this code')
+    expected.add_argument('--code-stdin', action='store_true',
+                          help='Read the expected connection code from standard input')
 
 
 def _recipient_arg(parser):
@@ -228,7 +241,7 @@ def register(registry):
     registry.register(Command(('hub', 'connect'), 'Start or resume a Hub connection', _interruptible(_start), requires_root=True))
     registry.register(Command(('hub', 'reconnect'), 'Start a new Hub connection', _interruptible(_reconnect), _yes, requires_root=True))
     registry.register(Command(('hub', 'pending'), 'Show the pending connection request', _interruptible(_pending), requires_root=True))
-    registry.register(Command(('hub', 'poll'), 'Check approval with the connection code', _interruptible(_poll), _poll_arg, requires_root=True))
+    registry.register(Command(('hub', 'poll'), 'Check approval of the current connection request', _interruptible(_poll), _poll_arg, requires_root=True))
     registry.register(Command(('hub', 'status'), 'Show Hub connection and service state', _interruptible(_status), _refresh_arg, requires_root=True))
     registry.register(Command(('hub', 'email', 'use-hub'), 'Select Hub email delivery', _interruptible(_use_hub), requires_root=True))
     registry.register(Command(('hub', 'email', 'test'), 'Send a test email', _interruptible(_test), _recipient_arg, requires_root=True))
