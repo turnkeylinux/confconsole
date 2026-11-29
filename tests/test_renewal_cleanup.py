@@ -22,6 +22,11 @@ state = json.loads(path.read_text())
 command, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
 status = 0
 if command == 'systemctl':
+    if args[:2] == ['is-active', '--quiet']:
+        name = args[2]
+        state['events'].append('is-active ' + name)
+        path.write_text(json.dumps(state))
+        sys.exit(0 if name == 'pure-ftpd.service' and state.get('ftp_active', False) else 3)
     action, name = args
     state['events'].append(action + ' ' + name)
     if name == 'add-water':
@@ -53,6 +58,13 @@ if command == 'systemctl':
                 print('bind: Address already in use', file=sys.stderr)
             else:
                 state['server_active'] = True
+    elif name == 'pure-ftpd.service' and action == 'restart':
+        if (os.environ.get('FAIL_FTP_ALWAYS') == '1' or
+                (os.environ.get('FAIL_FTP_ACTIVATION') == '1' and state['events'].count('restart pure-ftpd.service') == 1)):
+            state['ftp_active'] = False
+            status = 1
+        else:
+            state['ftp_active'] = True
 elif command == 'netstat':
     if state['water'] and os.environ['CHALLENGE'] == 'http-01':
         # Type=simple can return before the HTTP listener is visible to netstat.
@@ -131,18 +143,22 @@ class RenewalCleanupTests(unittest.TestCase):
 
     def run_wrapper(self, challenge='http-01', fail=False, race=False,
                     server='apache2', start_fail=False, water=False, umask=0o077,
-                    fail_activation=False, unchanged=False):
+                    fail_activation=False, unchanged=False, ftp_active=False,
+                    fail_ftp_activation=False, fail_ftp_always=False):
         config = (self.root / 'usr/share/confconsole/letsencrypt/dehydrated-confconsole.config').read_text()
         config = config.replace('/etc/dehydrated', str(self.etc))
         config = config.replace('CHALLENGETYPE="http-01"', 'CHALLENGETYPE="' + challenge + '"')
         (self.etc / 'confconsole.config').write_text(config)
         state_path = self.root / 'state.json'
         state_path.write_text(json.dumps({'server': server, 'server_active': True,
-                                          'water': water, 'events': []}))
+                                          'water': water, 'ftp_active': ftp_active,
+                                          'events': []}))
         env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                    RENEWAL_FIXTURE=str(self.root), CHALLENGE=challenge,
                    RACY_START=str(int(race)), ACME_FAIL=str(int(fail)),
                    START_FAIL=str(int(start_fail)), FAIL_ACTIVATION=str(int(fail_activation)),
+                   FAIL_FTP_ACTIVATION=str(int(fail_ftp_activation)),
+                   FAIL_FTP_ALWAYS=str(int(fail_ftp_always)),
                    ACME_UNCHANGED=str(int(unchanged)))
         result = subprocess.run([str(self.wrapper), '--force'], env=env,
                                 capture_output=True, text=True, timeout=10,
@@ -176,6 +192,38 @@ class RenewalCleanupTests(unittest.TestCase):
         for path in self.certs:
             self.assertTrue(path.read_text().startswith('replacement '))
             self.assertFalse(path.with_name(path.name + '.bak').exists())
+
+    def test_active_ftp_restarts_after_certificate_activation(self):
+        result, state = self.run_wrapper(ftp_active=True)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(1, state['events'].count('restart pure-ftpd.service'))
+        self.assertTrue(state['ftp_active'])
+
+    def test_inactive_or_absent_ftp_is_not_started(self):
+        result, state = self.run_wrapper(ftp_active=False)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertNotIn('restart pure-ftpd.service', state['events'])
+
+    def test_ftp_failure_rolls_back_cert_and_restarts_even_if_now_inactive(self):
+        result, state = self.run_wrapper(ftp_active=True, fail_ftp_activation=True)
+        self.assertEqual(75, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(self.originals, self.snapshot())
+        self.assertEqual(2, state['events'].count('restart pure-ftpd.service'))
+        self.assertTrue(state['ftp_active'])
+
+    def test_failed_renewal_restores_cert_before_restarting_active_ftp(self):
+        result, state = self.run_wrapper(fail=True, ftp_active=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(self.originals, self.snapshot())
+        self.assertEqual(1, state['events'].count('restart pure-ftpd.service'))
+        self.assertTrue(state['ftp_active'])
+
+    def test_ftp_failure_during_rollback_reports_recovery_failure(self):
+        result, state = self.run_wrapper(ftp_active=True, fail_ftp_always=True)
+        self.assertEqual(76, result.returncode)
+        self.assertEqual(self.originals, self.snapshot())
+        self.assertEqual(2, state['events'].count('restart pure-ftpd.service'))
+        self.assertFalse(state['ftp_active'])
 
     def test_failed_helper_start_is_cleaned_up_before_services_restart(self):
         result, state = self.run_wrapper(start_fail=True, race=True)

@@ -50,6 +50,9 @@ HTTP_STARTED=0
 
 # space separated list of systemd services to restart
 SERVICES_TO_RESTART="webmin.service"
+# Keep the initial FTP service state for certificate rollback as well: a
+# failed restart can leave the service inactive before rollback starts.
+FTPS_WAS_ACTIVE=
 
 LICENSE=https://letsencrypt.org/repository/
 
@@ -257,6 +260,13 @@ restore_webmin_chain() {
 
 activate_certificates() {
     local failed=0
+    if [[ -z "$FTPS_WAS_ACTIVE" ]]; then
+        if systemctl is-active --quiet pure-ftpd.service; then
+            FTPS_WAS_ACTIVE=1
+        else
+            FTPS_WAS_ACTIVE=0
+        fi
+    fi
     if [[ "$WEBSERVER" == "tomcat"* ]]; then
         update_tomcat_cert=/usr/lib/inithooks/firstboot.d/16tomcat-sslcert
         if [[ -x "$update_tomcat_cert" ]]; then
@@ -267,6 +277,9 @@ activate_certificates() {
     fi
     # shellcheck disable=SC2086
     restart_servers $WEBSERVER $SERVICES_TO_RESTART || failed=1
+    if [[ "$FTPS_WAS_ACTIVE" == 1 ]]; then
+        restart_servers pure-ftpd.service || failed=1
+    fi
     return "$failed"
 }
 
