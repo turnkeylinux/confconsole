@@ -86,6 +86,22 @@ class BackupMenuTests(unittest.TestCase):
         self.assertIn('saved backup connection', ui.console.yesno.call_args.args[0])
         ui.backup_progress.assert_called_once()
 
+    def test_reopening_advanced_backups_refreshes_once_each_time(self):
+        ui = self.ui
+        ui._backup_connect = Mock(return_value=True)
+        ui._backup_status = Mock(return_value=(11, 'Uninitialized'))
+        ui.backup_progress = Mock(return_value=subprocess.CompletedProcess(
+            [], 0, '{"status":"unavailable","plan":"unknown","existing_backup":false,"issues":[]}', ''))
+        ui.console.menu.return_value = ('cancel', '')
+        with patch('confconsole.local_hub_status', return_value={
+            'connection_status': 'linked', 'device_id': 'a' * 32,
+        }):
+            for _ in range(2):
+                self.assertEqual('advanced', ui._adv_backup())
+        self.assertEqual(ui.backup_progress.call_count, 2)
+        for call in ui.backup_progress.call_args_list:
+            self.assertEqual(['tklbam-status', '--prepare'], call.args[0])
+
     def test_success_email_preference_can_be_enabled_and_disabled(self):
         import tempfile
         from pathlib import Path

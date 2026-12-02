@@ -1158,7 +1158,9 @@ class TurnkeyConsole:
             # same session, including after cancellation, reuses its snapshot.
             self._hub_status_device = device_id
             self._hub_dns_at_refresh = local_dynamic_dns_hostname(device_id)
-            self._hub_status_snapshot = remote_hub_status()
+            self.check_backup_readiness(device_id, retry=True, with_hub_status=True)
+            self._hub_status_snapshot = (remote_hub_status() if self._backup_hub_status is None
+                                         else self._backup_hub_status)
             self._hub_dns_check_pending = True
             self._hub_dns_update_failed = False
         return merge_hub_snapshot(local, self._hub_status_snapshot, device_id)
@@ -1376,30 +1378,52 @@ class TurnkeyConsole:
                         process.communicate()
                 raise
 
-    def check_backup_readiness(self, device: str | None, *, retry: bool = False) -> dict:
+    def check_backup_readiness(self, device: str | None, *, retry: bool = False,
+                               with_hub_status: bool = False) -> dict:
         if not retry and device and getattr(self, "_backup_device", None) == device:
             return self._backup_decision
         self._backup_device = device
+        self._backup_hub_status = None
         self._backup_legacy = False
         self._backup_decision = {"status": "unavailable", "plan": "unknown", "issues": []}
         if not isinstance(device, str) or not re.fullmatch(r"[0-9a-f]{32}", device):
             return self._backup_decision
+        command = ["tklbam-status", "--prepare"]
+        if with_hub_status:
+            command.append("--with-hub-status")
         try:
             result = self.backup_progress(
-                ["tklbam-status", "--prepare"], "Checking backup setup",
+                command, "Checking backup setup",
                 "Checking backup access and storage. Press Ctrl-C to return to the menu.",
                 timeout=BACKUP_CHECK_TIMEOUT,
             )
             if result.returncode not in (0, TKLBAM_LEGACY_CONNECTION):
                 return self._backup_decision
             decision = json.loads(result.stdout)
+            if with_hub_status:
+                if not isinstance(decision, dict):
+                    return self._backup_decision
+                snapshot = decision.get("hub_status")
+                decision = decision.get("backup_readiness")
+                if snapshot:
+                    if not isinstance(snapshot, dict) or snapshot.get("device_id") != device:
+                        return self._backup_decision
+                    self._backup_hub_status = snapshot
+                    if snapshot.get("connection_status") != "linked":
+                        return self._backup_decision
+                elif not isinstance(decision, dict) or decision.get("status") == "ready":
+                    return self._backup_decision
             if (isinstance(decision, dict) and type(decision.get("existing_backup")) is bool
                     and decision.get("plan") in ("free", "paid", "unknown")
                     and isinstance(decision.get("issues"), list)
                     and decision.get("status") in ("ready", "action_required", "unavailable")):
                 self._backup_legacy = result.returncode == TKLBAM_LEGACY_CONNECTION
                 self._backup_decision = decision
-        except (OSError, subprocess.SubprocessError, ValueError, KeyboardInterrupt):
+        except KeyboardInterrupt:
+            if with_hub_status:
+                # Return to the screen immediately after an explicit cancel.
+                self._backup_hub_status = {}
+        except (OSError, subprocess.SubprocessError, ValueError):
             pass
         return self._backup_decision
 
@@ -1820,6 +1844,9 @@ class TurnkeyConsole:
     def _adv_backup(self) -> str:
         if not self._backup_connect():
             return "advanced"
+        state = local_hub_status()
+        if state.get("connection_status") == "linked":
+            self.check_backup_readiness(state.get("device_id"), retry=True)
         while True:
             state, status, action, route = self.backup_controls(local_hub_status())
             rollback = os.path.isdir("/var/backups/tklbam-rollback")

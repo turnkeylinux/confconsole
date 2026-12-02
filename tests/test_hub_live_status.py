@@ -1,4 +1,5 @@
 """One-shot Hub status refreshes and the result shown on the main screen."""
+import json
 import subprocess
 import unittest
 from unittest.mock import Mock, patch
@@ -11,9 +12,13 @@ class LiveHubStatusTests(unittest.TestCase):
     first = 'a' * 32
     next = 'b' * 32
 
-    def setUp(self):
+    def new_console(self):
         self.console = confconsole.TurnkeyConsole.__new__(confconsole.TurnkeyConsole)
         self.console.console = Mock()
+        self.console.backup_progress = Mock(return_value=subprocess.CompletedProcess([], 2, '', ''))
+
+    def setUp(self):
+        self.new_console()
 
     def local(self, device):
         return {'connection_status': 'linked', 'device_id': device,
@@ -88,6 +93,54 @@ class LiveHubStatusTests(unittest.TestCase):
                 state = self.console.main_hub_state()
                 self.assertTrue(state['hub_status_refreshed'])
                 self.assertEqual(refresh.call_count, expected)
+
+    def test_combined_status_gives_app_services_one_backup_decision_per_link(self):
+        def combined(device, status, issues):
+            snapshot = self.remote(device)
+            snapshot['services']['backup']['requested'] = True
+            return subprocess.CompletedProcess([], 0, json.dumps({
+                'hub_status': snapshot,
+                'backup_readiness': {'status': status, 'plan': 'free',
+                                     'existing_backup': False, 'issues': issues},
+            }), '')
+
+        self.console.backup_progress.side_effect = [
+            combined(self.first, 'ready', []),
+            combined(self.next, 'action_required',
+                     [{'code': 'plan_limit', 'action_url': '/billing/'}]),
+        ]
+        self.console._backup_status = Mock(return_value=(10, 'No backups yet'))
+        with patch('confconsole.local_hub_status',
+                   side_effect=[self.local(self.first)] * 2 + [self.local(self.next)] * 2), \
+             patch('confconsole.remote_hub_status') as plain_status:
+            for label in ('Create first backup', 'Create first backup', 'Set up backups', 'Set up backups'):
+                state = self.console.main_hub_state()
+                self.assertTrue(state['hub_status_refreshed'])
+                self.assertEqual(label, self.console.backup_controls(state)[2])
+        plain_status.assert_not_called()
+        self.assertEqual(self.console.backup_progress.call_count, 2)
+        for call in self.console.backup_progress.call_args_list:
+            self.assertEqual(['tklbam-status', '--prepare', '--with-hub-status'], call.args[0])
+
+    def test_older_backup_helper_keeps_plain_status_without_second_preparation(self):
+        self.console._backup_status = Mock(return_value=(11, 'Uninitialized'))
+        with patch('confconsole.local_hub_status', return_value=self.local(self.first)), \
+             patch('confconsole.remote_hub_status', return_value=self.remote(self.first)) as plain_status:
+            state = self.console.main_hub_state()
+            self.assertTrue(state['hub_status_refreshed'])
+            self.assertEqual('Set up backups', self.console.backup_controls(state)[2])
+        plain_status.assert_called_once_with()
+        self.console.backup_progress.assert_called_once()
+
+    def test_cancelled_combined_check_returns_without_another_network_request(self):
+        self.console.backup_progress.side_effect = KeyboardInterrupt
+        self.console._backup_status = Mock(return_value=(11, 'Uninitialized'))
+        with patch('confconsole.local_hub_status', return_value=self.local(self.first)), \
+             patch('confconsole.remote_hub_status') as plain_status:
+            state = self.console.main_hub_state()
+            self.assertEqual('Set up backups', self.console.backup_controls(state)[2])
+        plain_status.assert_not_called()
+        self.console.backup_progress.assert_called_once()
 
     def test_connection_revoked_after_launch_still_offers_reconnect_on_redraw(self):
         with patch('confconsole.local_hub_status', return_value=self.local(self.first)), \
@@ -174,8 +227,7 @@ class LiveHubStatusTests(unittest.TestCase):
         for error in (OSError(), subprocess.TimeoutExpired('hubdns-update', 5),
                       subprocess.CalledProcessError(1, 'hubdns-update')):
             with self.subTest(error=error):
-                self.console = confconsole.TurnkeyConsole.__new__(confconsole.TurnkeyConsole)
-                self.console.console = Mock()
+                self.new_console()
                 with patch('confconsole.local_hub_status', return_value=self.local(self.first)), \
                      patch('confconsole.remote_hub_status', return_value=self.remote(self.first)), \
                      patch('confconsole.local_dynamic_dns_hostname', return_value='old.tklapp.com'), \
@@ -192,7 +244,7 @@ class LiveHubStatusTests(unittest.TestCase):
     def test_missing_or_matching_local_hostname_never_triggers_update(self):
         for local_name in ('', 'next.tklapp.com'):
             with self.subTest(local_name=local_name):
-                self.console = confconsole.TurnkeyConsole.__new__(confconsole.TurnkeyConsole)
+                self.new_console()
                 with patch('confconsole.local_hub_status', return_value=self.local(self.first)), \
                      patch('confconsole.remote_hub_status', return_value=self.remote(self.first)), \
                      patch('confconsole.local_dynamic_dns_hostname', return_value=local_name), \
