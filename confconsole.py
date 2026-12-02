@@ -1442,14 +1442,14 @@ class TurnkeyConsole:
                     url = "/backups/"
                 text = "\n\n".join(lines) + "\n\n" + HUB_ORIGIN + url
             else:
-                text = ("The server could not check backup setup. Review your account and storage here:\n\n"
+                text = ("Could not check backup setup. Review it in the Hub:\n\n"
                         + HUB_ORIGIN + "/backups/")
             if not issues and self._backup_status()[0] == 11:
                 code, choice = self.console.menu(
                     "Set up backups", text, [
-                        ("Try backup", "Try the first backup with the current Hub connection"),
+                        ("Try backup", "Use the current Hub connection"),
                         ("Check again", "Recheck access and storage"),
-                    ], compact=True,
+                    ], compact=True, pad=True,
                 )
                 if code != self.OK:
                     break

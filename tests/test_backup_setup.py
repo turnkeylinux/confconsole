@@ -72,7 +72,8 @@ class BackupSetupTests(unittest.TestCase):
         with self.link():
             self.assertEqual('usage', self.ui.backup_setup())
         self.ui.backup_create.assert_called_once_with(first_backup=True)
-        self.assertIn("could not check", self.ui.console.menu.call_args.args[1])
+        self.assertIn("Could not check", self.ui.console.menu.call_args.args[1])
+        self.assertTrue(self.ui.console.menu.call_args.kwargs["pad"])
 
     def test_cancelled_readiness_is_cached_and_ready_success_redraws_both_screens(self):
         self.ui.backup_progress = Mock(side_effect=[KeyboardInterrupt, self.setup_decision()])
