@@ -1,5 +1,6 @@
 """Backup setup navigation and recovery."""
 import subprocess
+import json
 import io
 import os
 import tempfile
@@ -16,49 +17,88 @@ class BackupSetupTests(unittest.TestCase):
         self.ui = confconsole.TurnkeyConsole.__new__(confconsole.TurnkeyConsole)
         self.ui.console = Mock()
 
-    @patch('confconsole.hub_link_status', return_value='hub.turnkeylinux.org: CONNECTED')
-    def test_aws_setup_can_be_completed_and_retried(self, _status):
-        self.ui.backup_progress = Mock(side_effect=[subprocess.CompletedProcess([], 1, '', 'Finish backup setup and connect your AWS account in the Hub:\n\n  https://hub.turnkeylinux.org/backup/new\n\nThen retry your command.'), subprocess.CompletedProcess([], 0, '', '')])
-        self.ui.console.yesno.side_effect = ['ok', 'cancel']
-        self.assertEqual(self.ui.backup_setup(), 'usage')
-        self.assertEqual(self.ui.backup_progress.call_count, 2)
-        self.assertIn('https://hub.turnkeylinux.org/backup/new', self.ui.console.yesno.call_args_list[0].args[0])
-        self.assertEqual(self.ui.console.yesno.call_args.kwargs['title'], 'Backups ready')
+    def setup_decision(self, issues=(), plan="free", existing=False, status=None):
+        decision = {"status": status or ("action_required" if issues else "ready"),
+                    "plan": plan, "existing_backup": existing,
+                    "issues": [{"code": code, "action_url": url} for code, url in issues]}
+        return subprocess.CompletedProcess([], 0, json.dumps(decision), '')
 
-    @patch('confconsole.hub_link_status', return_value='hub.turnkeylinux.org: CONNECTED')
-    def test_success_can_start_first_backup_directly(self, _status):
-        self.ui.backup_progress = Mock(return_value=subprocess.CompletedProcess([], 0, '', ''))
-        self.ui.run_backup = Mock(return_value=(0, 'Backup succeeded'))
-        self.ui.console.yesno.return_value = 'ok'
-        self.assertEqual(self.ui.backup_setup(), 'usage')
-        self.ui.backup_progress.assert_called_once()
-        self.ui.run_backup.assert_called_once_with()
-        self.assertEqual(self.ui.console.yesno.call_count, 1)
-        self.ui.console.clear_screen.assert_called_once_with()
-        self.assertEqual(self.ui.console.msgbox.call_args.args[0], 'Backup complete')
+    def link(self, device="a" * 32):
+        return patch('confconsole.local_hub_status',
+                     return_value={"connection_status": "linked", "device_id": device})
 
-    @patch('confconsole.hub_link_status', return_value='hub.turnkeylinux.org: CONNECTED')
-    def test_disabled_backup_points_to_server_access_and_cancel_stops(self, _status):
-        self.ui.backup_progress = Mock(return_value=subprocess.CompletedProcess([], 1, '', 'Enable backups for this server in the Hub'))
-        self.ui.console.yesno.return_value = 'cancel'
-        self.ui.backup_setup()
-        self.assertEqual(self.ui.backup_progress.call_count, 1)
-        self.assertIn('https://hub.turnkeylinux.org/email/', self.ui.console.yesno.call_args.args[0])
-
-    @patch('confconsole.hub_link_status', return_value='hub.turnkeylinux.org: STATUS UNAVAILABLE')
-    @patch('confconsole.subprocess.run')
-    def test_unknown_hub_state_does_not_relink(self, run, _status):
-        self.ui.backup_setup()
-        run.assert_not_called()
-
-    @patch('confconsole.hub_link_status', return_value='hub.turnkeylinux.org: CONNECTED')
-    def test_not_now_after_setup_does_not_start_backup(self, _status):
-        self.ui.backup_progress = Mock(return_value=subprocess.CompletedProcess([], 0, '', ''))
+    def test_multiple_hub_steps_recheck_without_upload_or_repeating_completed_steps(self):
+        aws = ("aws_required", "/amazon/account/register/?next=backup")
+        quota = ("plan_limit", "/billing/")
+        self.ui.backup_progress = Mock(side_effect=[
+            self.setup_decision([quota, aws]), self.setup_decision([aws]), self.setup_decision(),
+        ])
+        self.ui.console.yesno.side_effect = ['ok', 'ok']
         self.ui.run_backup = Mock()
-        self.ui.console.yesno.return_value = 'cancel'
-        self.assertEqual(self.ui.backup_setup(), 'usage')
+        with self.link():
+            self.assertEqual('usage', self.ui.backup_setup())
+        first, second = [call.args[0] for call in self.ui.console.yesno.call_args_list]
+        self.assertIn("one backup is in use", first)
+        self.assertIn("Connect an AWS account", first)
+        self.assertIn("https://hub.turnkeylinux.org/billing/", first)
+        self.assertNotIn("https://hub.turnkeylinux.org/amazon/", first)
+        self.assertNotIn("one backup is in use", second)
+        self.assertIn("Free plan includes one server backup", second)
+        self.assertIn("https://hub.turnkeylinux.org/amazon/account/register/?next=backup", second)
         self.ui.run_backup.assert_not_called()
-        self.ui.console.clear_screen.assert_not_called()
+
+    def test_disabled_backup_links_to_server_settings_and_back_does_not_retry(self):
+        target = '/account/connections/#server-' + 'a' * 32
+        self.ui.backup_progress = Mock(return_value=self.setup_decision([("access_required", target)]))
+        self.ui.console.yesno.return_value = 'cancel'
+        with self.link():
+            self.ui.backup_setup()
+        self.ui.backup_progress.assert_called_once()
+        self.assertIn('https://hub.turnkeylinux.org' + target, self.ui.console.yesno.call_args.args[0])
+
+    def test_paid_setup_explains_coverage_before_requesting_aws(self):
+        self.ui.backup_progress = Mock(return_value=self.setup_decision(
+            [("aws_required", "/amazon/account/register/?next=backup")], plan="paid"))
+        self.ui.console.yesno.return_value = 'cancel'
+        with self.link():
+            self.ui.backup_setup()
+        self.assertIn("Hub plan already includes backups", self.ui.console.yesno.call_args.args[0])
+
+    def test_old_hub_allows_explicit_first_attempt_without_claiming_ready(self):
+        self.ui.backup_progress = Mock(return_value=self.setup_decision(status="unavailable"))
+        self.ui.console.menu.return_value = ('ok', 'Try backup')
+        self.ui._backup_status = Mock(return_value=(11, 'Uninitialized'))
+        self.ui.backup_create = Mock(return_value='usage')
+        with self.link():
+            self.assertEqual('usage', self.ui.backup_setup())
+        self.ui.backup_create.assert_called_once_with(first_backup=True)
+        self.assertIn("could not check", self.ui.console.menu.call_args.args[1])
+
+    def test_cancelled_readiness_is_cached_and_ready_success_redraws_both_screens(self):
+        self.ui.backup_progress = Mock(side_effect=[KeyboardInterrupt, self.setup_decision()])
+        self.ui._backup_status = Mock(return_value=(10, 'Ready for first backup'))
+        self.ui.run_backup = Mock(return_value=(0, 'Backup succeeded'))
+        state = {"connection_status": "linked", "device_id": "a" * 32}
+        self.assertEqual("Set up backups", self.ui.backup_controls(state)[2])
+        self.assertEqual("Set up backups", self.ui.backup_controls(state)[2])
+        self.ui.backup_progress.assert_called_once()
+        self.ui.check_backup_readiness(state["device_id"], retry=True)
+        self.assertEqual("Create first backup", self.ui.backup_controls(state)[2])
+        with self.link():
+            self.assertEqual('usage', self.ui.backup_from_menu())
+        self.assertEqual("Create backup", self.ui.backup_controls(state)[2])
+        self.assertEqual(2, self.ui.backup_progress.call_count)
+        self.ui.console.msgbox.assert_called_once()
+        self.assertIn("first backup is complete", self.ui.console.msgbox.call_args.args[1])
+
+    def test_link_change_prevents_using_previous_ready_action(self):
+        self.ui.backup_progress = Mock(return_value=self.setup_decision())
+        self.ui.check_backup_readiness('a' * 32)
+        self.ui.run_backup = Mock()
+        with self.link('b' * 32):
+            self.ui.backup_from_menu()
+        self.ui.run_backup.assert_not_called()
+        self.assertEqual('Backup connection changed', self.ui.console.msgbox.call_args.args[0])
 
     def test_failed_backup_offers_output_in_console(self):
         self.ui.run_backup = Mock(return_value=(1, 'error: sample failure'))
@@ -162,10 +202,12 @@ class MainScreenTests(unittest.TestCase):
         ui._get_default_nic = Mock(return_value='eth0')
         ui._get_public_ipaddr = Mock(return_value='192.0.2.1')
         ui.appname = 'Test'
-        commands = [subprocess.CompletedProcess([], 0, '/usr/bin/tklbam-status\n', ''),
-                    subprocess.CompletedProcess([], backup_state, 'TKLBAM status\n', '')]
-        with patch('confconsole.subprocess.run', side_effect=commands), \
-             patch('confconsole.local_hub_status', return_value={'connection_status': 'linked'}), \
+        ui._backup_status = Mock(return_value=(backup_state, 'TKLBAM status'))
+        ui.check_backup_readiness = Mock(return_value={
+            "status": "ready" if backup_state == 10 else "action_required",
+            "existing_backup": False, "plan": "free", "issues": [],
+        })
+        with patch('confconsole.local_hub_status', return_value={'connection_status': 'linked'}), \
              patch('confconsole.notification_recipient', return_value='Security contact: admin@example.net'), \
              patch.object(confconsole.ifutil, 'get_ipv6conf', return_value=(None, None)), \
              patch.object(confconsole.netinfo, 'get_hostname', return_value='test'):
@@ -177,13 +219,13 @@ class MainScreenTests(unittest.TestCase):
         text = ui.console.actionbox.call_args.args[1]
         self.assertIn('Security contact:  admin@example.net\nEmail delivery:', text)
         self.assertLess(text.index('Security contact:'), text.index('Backups:'))
-        self.assertTrue(text.endswith('  Backups:         Ready to set up\n\n'
+        self.assertTrue(text.endswith('  Backups:         Setup needs attention\n\n'
                                       'Security updates:  Checked today'))
 
     def test_uninitialized_backups_offer_setup_first(self):
         ui, result = self.run_screen('ok')
         self.assertEqual(result, 'backup_setup')
-        self.assertIn('Backups:         Ready to set up', ui.console.actionbox.call_args.args[1])
+        self.assertIn('Backups:         Setup needs attention', ui.console.actionbox.call_args.args[1])
         self.assertEqual(ui.console.actionbox.call_args.args[2:], ('Set up backups', 'Advanced Menu'))
 
     def test_secondary_action_opens_advanced_menu(self):
@@ -194,9 +236,9 @@ class MainScreenTests(unittest.TestCase):
 
     def test_first_backup_action_is_first(self):
         ui, result = self.run_screen('ok', backup_state=10)
-        self.assertEqual(result, 'backup_create')
+        self.assertEqual(result, 'backup_from_menu')
         self.assertIn('Backups:         Ready for first backup', ui.console.actionbox.call_args.args[1])
-        self.assertEqual(ui.console.actionbox.call_args.args[2:], ('Create backup', 'Advanced Menu'))
+        self.assertEqual(ui.console.actionbox.call_args.args[2:], ('Create first backup', 'Advanced Menu'))
 
     def test_failed_update_offers_install_before_advanced_on_standard_screen(self):
         terminal = os.terminal_size((80, 24))

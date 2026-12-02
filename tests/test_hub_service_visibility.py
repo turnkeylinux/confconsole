@@ -221,7 +221,7 @@ class HubServiceJourneyTests(ScreenTests):
             calls.append(command)
             if command == ['which', 'tklbam-status']:
                 return subprocess.CompletedProcess(command, 0, '/usr/bin/tklbam-status\n', '')
-            if command == ['/usr/bin/tklbam-status', '--short']:
+            if command == ['tklbam-status', '--short']:
                 return subprocess.CompletedProcess(command, 11, 'not initialized\n', '')
             if command == ['/usr/lib/inithooks/bin/turnkey-hub', 'status', '--local', '--read-only', '--json']:
                 return subprocess.CompletedProcess(command, 0, json.dumps(next(local_states)), '')
@@ -252,7 +252,7 @@ class HubServiceJourneyTests(ScreenTests):
         def run(command, **kwargs):
             if command == ['which', 'tklbam-status']:
                 return subprocess.CompletedProcess(command, 0, '/usr/bin/tklbam-status\n', '')
-            if command == ['/usr/bin/tklbam-status', '--short']:
+            if command == ['tklbam-status', '--short']:
                 return subprocess.CompletedProcess(command, 11, 'not initialized\n', '')
             if command == ['/usr/lib/inithooks/bin/turnkey-hub', 'status', '--local', '--read-only', '--json']:
                 return subprocess.CompletedProcess(command, 0, json.dumps(status), '')
@@ -292,7 +292,7 @@ class HubServiceJourneyTests(ScreenTests):
         def run(command, **kwargs):
             if command == ['which', 'tklbam-status']:
                 return subprocess.CompletedProcess(command, 0, '/usr/bin/tklbam-status\n', '')
-            if command == ['/usr/bin/tklbam-status', '--short']:
+            if command == ['tklbam-status', '--short']:
                 return subprocess.CompletedProcess(command, 11, 'not initialized\n', '')
             if command == ['/usr/lib/inithooks/bin/turnkey-hub', 'status', '--local', '--read-only', '--json']:
                 return subprocess.CompletedProcess(command, 0, json.dumps({'connection_status': 'disconnected'}), '')
@@ -348,32 +348,6 @@ class HubBackupAndManualMailTests(ScreenTests):
         self.assertIn('Email delivery:    Waiting for domain verification', text)
         self.assertIn('Dynamic DNS:     Setup needed', text)
 
-    def test_backup_attention_takes_user_to_help_even_when_local_id_exists(self):
-        journey = HubServiceJourneyTests()
-        backup_help = {'disabled': 'Enable backups for this server',
-                       'setup_required': 'Finish backup setup',
-                       'migration_required': 'Finish migrating'}
-        local = [(0, 'TKLBAM: Backup ID #4'), (10, 'no backup'), (11, 'uninitialized')]
-        for state, wording in backup_help.items():
-            for code, status in local:
-                with self.subTest(hub=state, local=code):
-                    ui = journey.make_ui()
-                    ui.console.actionbox.return_value = 'ok'
-                    command_results = [subprocess.CompletedProcess([], 0, '/usr/bin/tklbam-status\n', ''),
-                                       subprocess.CompletedProcess([], code, status, '')]
-                    hub_state = {'connection_status': 'linked', 'services': {'backup': {'status': state}}}
-                    with patch('confconsole.subprocess.run', side_effect=command_results), \
-                         patch('confconsole.local_hub_status', return_value=hub_state), \
-                         patch('confconsole.notification_recipient', return_value='Security contact: Not set'), \
-                         patch.object(confconsole.ifutil, 'get_ipv6conf', return_value=(None, None)), \
-                         patch.object(confconsole.netinfo, 'get_hostname', return_value='test'):
-                        self.assertEqual(ui.usage(), 'backup_help')
-                    self.assertEqual(ui.console.actionbox.call_args.args[2], 'Manage backups')
-                    ui.console.yesno.return_value = 'cancel'
-                    self.assertEqual(ui.backup_help(), 'usage')
-                    self.assertIn(wording, ui.console.yesno.call_args.args[0])
-
-
 class ReadOnlyCompatibilityTests(ScreenTests):
     def test_old_helper_reports_unavailable_without_mutating_fallback(self):
         old = subprocess.CompletedProcess([], 2, '', 'error: unrecognized arguments: --read-only')
@@ -397,75 +371,3 @@ class ReadOnlyCompatibilityTests(ScreenTests):
         with patch('confconsole.subprocess.run', return_value=good) as run:
             self.assertEqual(confconsole.local_hub_status()['connection_status'], 'disconnected')
             self.assertEqual(run.call_count, 1)
-
-
-class BackupRefreshJourneyTests(ScreenTests):
-    def make_ui(self, problem='disabled'):
-        ui = HubServiceJourneyTests().make_ui()
-        ui.backup_problem = problem
-        return ui
-
-    def test_back_keeps_existing_state_without_contacting_hub(self):
-        ui = self.make_ui()
-        ui.console.yesno.return_value = 'cancel'
-        with patch('confconsole.subprocess.run') as run:
-            self.assertEqual(ui.backup_help(), 'usage')
-        run.assert_not_called()
-        ui.console.progress.assert_not_called()
-        self.assertIn('return here and choose Refresh', ui.console.yesno.call_args.args[0])
-
-    def test_refresh_uses_hub_and_returns_to_usage(self):
-        ui = self.make_ui('setup_required')
-        ui.console.yesno.return_value = 'ok'
-        ok = subprocess.CompletedProcess(['/usr/lib/inithooks/bin/turnkey-hub', 'status', '--json'], 0, '{}', '')
-        with patch('confconsole.subprocess.run', return_value=ok) as run:
-            self.assertEqual(ui.backup_help(), 'usage')
-        run.assert_called_once_with(['/usr/lib/inithooks/bin/turnkey-hub', 'status', '--json'],
-                                    capture_output=True, text=True, timeout=90)
-        ui.console.progress.assert_called_once()
-        ui.console.msgbox.assert_not_called()
-
-    def test_offline_or_failed_refresh_shows_recovery(self):
-        cases = [OSError('offline'), subprocess.TimeoutExpired('status', 90),
-                 subprocess.CompletedProcess(['turnkey-hub'], 1, '', 'offline')]
-        for outcome in cases:
-            with self.subTest(outcome=type(outcome).__name__):
-                ui = self.make_ui()
-                ui.console.yesno.return_value = 'ok'
-                behavior = {'side_effect': outcome} if isinstance(outcome, Exception) else {'return_value': outcome}
-                with patch('confconsole.subprocess.run', **behavior):
-                    self.assertEqual(ui.backup_help(), 'usage')
-                self.assertIn('Check the connection and try again', ui.console.msgbox.call_args.args[1])
-
-    def test_disabled_backup_becomes_active_after_refresh_and_screen_reload(self):
-        import json
-        ui = self.make_ui()
-        ui.console.yesno.return_value = 'ok'
-        ui.console.actionbox.side_effect = ('ok', 'cancel')
-        states = iter(({'connection_status': 'linked', 'services': {'backup': {'status': 'disabled'}}},
-                       {'connection_status': 'linked', 'services': {'backup': {'status': 'active'}}}))
-        calls = []
-        def run(command, **kwargs):
-            calls.append(command)
-            if command == ['which', 'tklbam-status']:
-                return subprocess.CompletedProcess(command, 0, '/usr/bin/tklbam-status\n', '')
-            if command == ['/usr/bin/tklbam-status', '--short']:
-                return subprocess.CompletedProcess(command, 11, 'not initialized\n', '')
-            if command == ['/usr/lib/inithooks/bin/turnkey-hub', 'status', '--local', '--read-only', '--json']:
-                return subprocess.CompletedProcess(command, 0, json.dumps(next(states)), '')
-            if command == ['/usr/lib/inithooks/bin/turnkey-hub', 'status', '--json']:
-                return subprocess.CompletedProcess(command, 0, '{}', '')
-            self.fail('Unexpected command: %r' % command)
-        with patch('confconsole.subprocess.run', side_effect=run), \
-             patch('confconsole.notification_recipient', return_value='Security contact: Not set'), \
-             patch.object(confconsole.ifutil, 'get_ipv6conf', return_value=(None, None)), \
-             patch.object(confconsole.netinfo, 'get_hostname', return_value='test'):
-            self.assertEqual(ui.usage(), 'backup_help')
-            self.assertEqual(ui.backup_help(), 'usage')
-            self.assertEqual(ui.usage(), 'advanced')
-        first, second = [call.args for call in ui.console.actionbox.call_args_list]
-        self.assertIn('Backups:         Disabled in Hub', first[1])
-        self.assertEqual(first[2], 'Manage backups')
-        self.assertIn('Backups:         Ready to set up', second[1])
-        self.assertEqual(second[2], 'Set up backups')
-        self.assertEqual(calls.count(['/usr/lib/inithooks/bin/turnkey-hub', 'status', '--json']), 1)

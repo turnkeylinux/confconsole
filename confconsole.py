@@ -62,6 +62,18 @@ NETWORKING_PLUGINS = {
 }
 BACKUP_LOG = "/var/log/tklbam-backup"
 TKLBAM_PLAN_LIMIT = 12
+TKLBAM_LEGACY_CONNECTION = 13
+BACKUP_CHECK_TIMEOUT = 15
+HUB_ORIGIN = "https://hub.turnkeylinux.org"
+BACKUP_SETUP_ISSUES = {
+    "access_required": "Allow this server to back up in the Hub's server settings.",
+    "aws_required": "Connect an AWS account in the Hub to store your backups in S3.",
+    "aws_unusable": "Review the AWS connection in the Hub so the server can reach backup storage.",
+    "plan_limit": "Your Free plan's one backup is in use. In the Hub, review your existing backup or choose a plan with room for this server.",
+    "billing_attention": "Review your Hub billing and complete any pending payment steps.",
+    "legacy_storage": "Your older backup storage needs attention. Open this server's connection in the Hub and choose Contact Hub Support.",
+    "account_review": "Review your backup account and storage in the Hub before continuing.",
+}
 BACKUP_EMAIL_SUCCESS = "/etc/tklbam/email-success"
 SECURITY_UPDATES_COMMAND = "/usr/sbin/turnkey-security-updates-status"
 
@@ -277,7 +289,8 @@ def security_updates_status() -> str:
 
 def hub_service_lines(state: dict, backup_status: str,
                       contact: str = "Security contact: Not set", dns_hostname: str = "",
-                      compact: bool = False, security_updates: str = "") -> str:
+                      compact: bool = False, security_updates: str = "",
+                      backup_checked: bool = False) -> str:
     """Show Hub settings alongside the services applied on this server."""
     connection = state.get("connection_status")
     heading = {"linked": "Connected", "disconnected": "Not connected"}.get(connection, "Status unavailable")
@@ -332,7 +345,7 @@ def hub_service_lines(state: dict, backup_status: str,
             break
     if not backup:
         backup = "Status unavailable"
-    if connection == "linked":
+    if connection == "linked" and not backup_checked:
         services = state.get("services")
         services = services if isinstance(services, dict) else {}
         service = services.get("backup")
@@ -1217,32 +1230,6 @@ class TurnkeyConsole:
             self.console.msgbox("Error", error)
             return "networking"
 
-        # tklbam integration
-        tklbamstatus_cmd = subprocess.run(
-            ["which", "tklbam-status"],
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        if tklbamstatus_cmd:
-            tklbam_result = subprocess.run(
-                [tklbamstatus_cmd, "--short"],
-                capture_output=True,
-                text=True,
-            )
-            tklbam_status = tklbam_result.stdout
-            backup_state = tklbam_result.returncode
-        else:
-            backup_state = None
-            tklbam_status = (
-                "TKLBAM not found - please check that it's installed."
-            )
-        log.info(tklbam_status)
-        backup_action = {11: "Set up backups", 10: "Create backup"}.get(backup_state)
-        if backup_state == 11:
-            tklbam_status = "Backups: Ready to set up"
-        elif backup_state == 10:
-            tklbam_status = "Backups: Ready for first backup"
-
         # display usage
         ip_addr = self._get_public_ipaddr()
         if not ip_addr:
@@ -1265,8 +1252,6 @@ class TurnkeyConsole:
         log_msg = f"Usage started - hostname: {hostname} ip: {ip_addr}"
 
         hub_state = self.main_hub_state()
-        services = hub_state.get("services")
-        services = services if isinstance(services, dict) else {}
         dns_hostname = self.main_dns_hostname(hub_state)
         terminal = get_terminal_size((80, 24))
         dns_update_failed = bool(hub_state.get("hub_dns_update_failed"))
@@ -1285,20 +1270,11 @@ class TurnkeyConsole:
         update_status = security_updates_status()
         update_failed = update_status.startswith(("Daily update failed", "Manual update failed",
                                                   "Update could not be verified", "Skipped during setup"))
+        _, tklbam_status, backup_action, backup_route = self.backup_controls(hub_state)
         text += "\n\n" + hub_service_lines(
             hub_state, tklbam_status, notification_recipient(), dns_hostname, compact, update_status,
+            backup_checked=hub_state.get("connection_status") == "linked",
         )
-        if hub_state.get("connection_status") == "disconnected":
-            backup_action = "Connect to Hub"
-        elif hub_state.get("connection_status") != "linked":
-            backup_action = None
-        else:
-            backup_service = services.get("backup")
-            backup_service = backup_service if isinstance(backup_service, dict) else {}
-            backup_problem = backup_service.get("status")
-            if backup_problem in ("disabled", "setup_required", "migration_required", "unavailable", "revoked", "error"):
-                self.backup_problem = backup_problem
-                backup_action = "Manage backups"
 
         # Keep the service screen within the current terminal after resizing.
         width, height = self.console.width, self.console.height
@@ -1319,11 +1295,7 @@ class TurnkeyConsole:
                 if retcode == self.OK:
                     return "install_security_updates"
                 if retcode == "extra":
-                    if backup_action == "Connect to Hub":
-                        return "connect_hub"
-                    if backup_action == "Manage backups":
-                        return "backup_help"
-                    return "backup_setup" if backup_state == 11 else "backup_create"
+                    return backup_route
                 return default_return_value
 
             if backup_action and not update_failed:
@@ -1332,11 +1304,7 @@ class TurnkeyConsole:
                     **display_options,
                 )
                 if retcode == self.OK:
-                    if backup_action == "Connect to Hub":
-                        return "connect_hub"
-                    if backup_action == "Manage backups":
-                        return "backup_help"
-                    return "backup_setup" if backup_state == 11 else "backup_create"
+                    return backup_route
                 return default_return_value
 
             if update_failed:
@@ -1362,37 +1330,6 @@ class TurnkeyConsole:
         run_security_updates()
         return "usage"
 
-    def backup_help(self) -> str:
-        if self.backup_problem == "disabled":
-            text = "Enable backups for this server in the Hub:\n\nhttps://hub.turnkeylinux.org/email/"
-        elif self.backup_problem == "migration_required":
-            text = "Finish migrating your backup account in the Hub:\n\nhttps://hub.turnkeylinux.org/backup/"
-        elif self.backup_problem == "setup_required":
-            text = "Finish backup setup and connect your AWS account in the Hub:\n\nhttps://hub.turnkeylinux.org/backup/"
-        else:
-            text = "Check backup settings in the Hub and try again:\n\nhttps://hub.turnkeylinux.org/backup/"
-        text += "\n\nAfter updating the Hub, return here and choose Refresh."
-        if self.console.yesno(text, title="Manage backups", autosize=True,
-                              ok_label="Refresh", cancel_label="Back") != self.OK:
-            return "usage"
-        self.console.progress("Manage backups", "Refreshing Hub services. Please wait...")
-        try:
-            result = subprocess.run(
-                ["/usr/lib/inithooks/bin/turnkey-hub", "status", "--json"],
-                capture_output=True, text=True, timeout=90,
-            )
-            if result.returncode:
-                raise subprocess.CalledProcessError(result.returncode, result.args)
-            try:
-                snapshot = json.loads(result.stdout)
-            except (TypeError, ValueError):
-                snapshot = {}
-            if isinstance(snapshot, dict):
-                self.remember_hub_status(snapshot)
-        except (OSError, subprocess.SubprocessError):
-            self.console.msgbox("Manage backups", "Could not refresh Hub services. Check the connection and try again.", autosize=True)
-        return "usage"
-
     def connect_hub(self) -> str:
         try:
             result = subprocess.run(["/usr/lib/inithooks/bin/hubservices.py", "--relink"])
@@ -1402,86 +1339,140 @@ class TurnkeyConsole:
             self.console.msgbox("Connect to Hub", "The connection did not finish. Try again when you are ready.", autosize=True)
         return "usage"
 
-    def backup_progress(self, command: list[str], title: str, text: str) -> subprocess.CompletedProcess:
+    def backup_progress(self, command: list[str], title: str, text: str, *,
+                        timeout: float | None = None) -> subprocess.CompletedProcess:
         frames = "|/-\\"
         started = time.monotonic()
         self.console.progress(title, text + "\n\nWorking |  0:00 elapsed")
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True, stdin=subprocess.DEVNULL) as process:
+                              text=True, stdin=subprocess.DEVNULL,
+                              start_new_session=timeout is not None) as process:
             frame = 0
             try:
                 while True:
+                    wait = 1 if timeout is None else min(1, timeout - (time.monotonic() - started))
+                    if wait <= 0:
+                        raise subprocess.TimeoutExpired(command, timeout)
                     try:
-                        stdout, stderr = process.communicate(timeout=1)
+                        stdout, stderr = process.communicate(timeout=wait)
                         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
                     except subprocess.TimeoutExpired:
                         frame = (frame + 1) % len(frames)
                         minutes, seconds = divmod(int(time.monotonic() - started), 60)
                         self.console.progress(title, text + f"\n\nWorking {frames[frame]}  {minutes}:{seconds:02} elapsed")
-            except KeyboardInterrupt:
-                process.terminate()
-                try:
-                    process.communicate(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
+            except (KeyboardInterrupt, subprocess.TimeoutExpired):
+                if timeout is not None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                     process.communicate()
+                else:
+                    process.terminate()
+                    try:
+                        process.communicate(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.communicate()
                 raise
 
-    def backup_setup(self) -> str:
-        link_status = hub_link_status()
-        if link_status == "hub.turnkeylinux.org: STATUS UNAVAILABLE":
-            self.console.msgbox("Set up backups", "The Hub connection status is unavailable. Check that inithooks is installed and try again.", autosize=True)
-            return "usage"
-        if link_status != "hub.turnkeylinux.org: CONNECTED":
-            self.console.msgbox(
-                "Set up backups",
-                "First, connect this server to your TurnKey Hub account. "
-                "You will be asked to open the Hub in a browser and return here.",
-                autosize=True,
+    def check_backup_readiness(self, device: str | None, *, retry: bool = False) -> dict:
+        if not retry and device and getattr(self, "_backup_device", None) == device:
+            return self._backup_decision
+        self._backup_device = device
+        self._backup_legacy = False
+        self._backup_decision = {"status": "unavailable", "plan": "unknown", "issues": []}
+        if not isinstance(device, str) or not re.fullmatch(r"[0-9a-f]{32}", device):
+            return self._backup_decision
+        try:
+            result = self.backup_progress(
+                ["tklbam-status", "--prepare"], "Checking backup setup",
+                "Checking backup access and storage. Press Ctrl-C to return to the menu.",
+                timeout=BACKUP_CHECK_TIMEOUT,
             )
-            try:
-                subprocess.run(["/usr/lib/inithooks/bin/hubservices.py", "--relink"], check=True)
-            except (OSError, subprocess.CalledProcessError):
-                self.console.msgbox("Set up backups", "Hub connection was not completed. Try again when you are ready.", autosize=True)
-                return "usage"
-            if hub_link_status() != "hub.turnkeylinux.org: CONNECTED":
-                return "usage"
+            if result.returncode not in (0, TKLBAM_LEGACY_CONNECTION):
+                return self._backup_decision
+            decision = json.loads(result.stdout)
+            if (isinstance(decision, dict) and type(decision.get("existing_backup")) is bool
+                    and decision.get("plan") in ("free", "paid", "unknown")
+                    and isinstance(decision.get("issues"), list)
+                    and decision.get("status") in ("ready", "action_required", "unavailable")):
+                self._backup_legacy = result.returncode == TKLBAM_LEGACY_CONNECTION
+                self._backup_decision = decision
+        except (OSError, subprocess.SubprocessError, ValueError, KeyboardInterrupt):
+            pass
+        return self._backup_decision
 
-        while True:
-            try:
-                result = self.backup_progress(
-                    ["tklbam-init"], "Setting up backups",
-                    "Connecting to the Hub and setting up backup access.\n"
-                    "This may take a few minutes.",
+    def backup_controls(self, hub_state: dict) -> tuple[int | None, str, str, str]:
+        connection = hub_state.get("connection_status")
+        if connection != "linked":
+            self._backup_device = None
+            state, status = self._backup_status()
+            if connection == "disconnected":
+                return state, status, "Connect to Hub", "connect_hub"
+            return state, status, "", ""
+
+        decision = self.check_backup_readiness(hub_state.get("device_id"))
+        state, status = self._backup_status()
+        if decision["status"] == "ready":
+            if decision["existing_backup"]:
+                return state, "Backup destination ready", "Create backup", "backup_from_menu"
+            return state, "Ready for first backup", "Create first backup", "backup_from_menu"
+        if decision["status"] == "action_required":
+            return state, "Setup needs attention", "Set up backups", "backup_setup"
+        return state, "Setup could not be checked", "Set up backups", "backup_setup"
+
+    def backup_setup(self) -> str:
+        device = local_hub_status().get("device_id")
+        decision = self.check_backup_readiness(device)
+        while decision["status"] != "ready":
+            issues = [issue for issue in decision["issues"] if isinstance(issue, dict)
+                      and issue.get("code") in BACKUP_SETUP_ISSUES]
+            if issues:
+                lines = [BACKUP_SETUP_ISSUES[issue["code"]] for issue in issues]
+                codes = {issue["code"] for issue in issues}
+                if codes & {"aws_required", "aws_unusable"} and not codes & {"billing_attention", "plan_limit"}:
+                    if decision["plan"] == "free" and not decision.get("existing_backup"):
+                        lines.insert(0, "Your Free plan includes one server backup.")
+                    elif decision["plan"] == "paid":
+                        lines.insert(0, "Your Hub plan already includes backups.")
+                url = issues[0].get("action_url", "")
+                if not isinstance(url, str) or not re.fullmatch(
+                        r"/(?!/)[a-zA-Z0-9_/?=&.-]*|/account/connections/#server-[a-f0-9]{32}", url):
+                    url = "/backups/"
+                text = "\n\n".join(lines) + "\n\n" + HUB_ORIGIN + url
+            else:
+                text = ("The server could not check backup setup. Review your account and storage here:\n\n"
+                        + HUB_ORIGIN + "/backups/")
+            if not issues and self._backup_status()[0] == 11:
+                code, choice = self.console.menu(
+                    "Set up backups", text, [
+                        ("Try backup", "Try the first backup with the current Hub connection"),
+                        ("Check again", "Recheck access and storage"),
+                    ], compact=True,
                 )
-            except OSError:
-                self.console.msgbox("Set up backups", "Backup setup could not start. Check that TKLBAM is installed and try again.", autosize=True)
-                return "usage"
-            if result.returncode == 0:
-                if self.console.yesno(
-                    "Backup setup is complete. Create your first backup now?",
-                    autosize=True, title="Backups ready",
-                    ok_label="Create backup", cancel_label="Not now",
-                ) == self.OK:
-                    return self.backup_create()
-                return "usage"
-            error = result.stderr.strip()
-            if "connect your AWS account" in error or "Finish migrating your backup account" in error or "Enable backups for this server" in error:
-                if "Enable backups for this server" in error:
-                    instruction = "In the Hub, turn on backup access for this server:"
-                    url = "https://hub.turnkeylinux.org/email/"
-                else:
-                    instruction = ("Finish migrating your backup account in the Hub:" if "Finish migrating" in error
-                                   else "Set up backup storage and connect your AWS account in the Hub:")
-                    match = re.search(r"https://hub\.turnkeylinux\.org/[^\s]*", error)
-                    url = match.group(0) if match else "https://hub.turnkeylinux.org/backups/"
-                text = (instruction + "\n\n" + url + "\n\n"
-                        "Return here when finished and choose Continue. You can also return to the console and finish later.")
-                if self.console.yesno(text, autosize=True, ok_label="Continue", cancel_label="Back") == self.OK:
-                    continue
-                return "usage"
-            self.console.msgbox("Backup setup could not finish", error or "Check your network connection and try again.", autosize=True)
+                if code != self.OK:
+                    break
+                if choice == "Try backup":
+                    return self.backup_from_menu()
+            else:
+                text += "\n\nAfter making any changes in the Hub, return here and choose Continue."
+                if self.console.yesno(text, title="Set up backups", autosize=True,
+                                      ok_label="Continue", cancel_label="Back") != self.OK:
+                    break
+            device = local_hub_status().get("device_id")
+            decision = self.check_backup_readiness(device, retry=True)
+        return "usage"
+
+    def backup_from_menu(self) -> str:
+        device = getattr(self, "_backup_device", None)
+        state = local_hub_status() if device else {}
+        if device and (state.get("connection_status") != "linked" or state.get("device_id") != device):
+            self._backup_device = None
+            self.console.msgbox("Backup connection changed", "Review the current backup setup and try again.", autosize=True)
             return "usage"
+        decision = getattr(self, "_backup_decision", {})
+        return self.backup_create(first_backup=not decision.get("existing_backup", False))
 
     def run_backup(self) -> tuple[int, str]:
         """Show output live and retain a bounded tail for the error dialog."""
@@ -1547,6 +1538,9 @@ class TurnkeyConsole:
                 self.console.msgbox("Backup could not start", "Check that TKLBAM is installed and try again.", autosize=True)
                 return "usage"
             if not status:
+                decision = getattr(self, "_backup_decision", {})
+                if decision.get("status") == "ready":
+                    self._backup_decision = dict(decision, existing_backup=True)
                 summary = backup_summary(log_position)
                 text = "Your first backup is complete." if first_backup else "Your backup is complete."
                 if summary:
@@ -1827,13 +1821,13 @@ class TurnkeyConsole:
         if not self._backup_connect():
             return "advanced"
         while True:
-            state, status = self._backup_status()
+            state, status, action, route = self.backup_controls(local_hub_status())
             rollback = os.path.isdir("/var/backups/tklbam-rollback")
-            choices = []
-            if state == 11:
-                choices.append(("Setup", "Set up backups"))
-            elif state is not None:
-                choices.append(("Backup", "Create a backup"))
+            choices = [("Backup", action)] if action else []
+            if state in (0, 10):
+                if not action or (route == "backup_setup" and
+                        (getattr(self, "_backup_legacy", False) or self._backup_decision["status"] == "unavailable")):
+                    choices.append(("Saved backup", "Back up with the saved account"))
                 choices.append(("Passphrase", "Set backup passphrase"))
             reports = os.path.exists(BACKUP_EMAIL_SUCCESS)
             choices.append(("Email reports", "Successful backup emails: " + ("On" if reports else "Off")))
@@ -1843,10 +1837,15 @@ class TurnkeyConsole:
             code, choice = self.console.menu("Backups", status, choices, compact=True, pad=True)
             if code != self.OK:
                 return "advanced"
-            if choice == "Setup":
-                self.backup_setup()
-            elif choice == "Backup":
-                self.backup_create(first_backup=(state == 10))
+            if choice == "Backup":
+                getattr(self, route)()
+            elif choice == "Saved backup":
+                if self.console.yesno(
+                    "Use this server's saved backup connection and storage?",
+                    title="Back up with the saved account", autosize=True,
+                    ok_label="Create backup", cancel_label="Back",
+                ) == self.OK:
+                    self.backup_create(first_backup=(state == 10))
             elif choice == "Passphrase":
                 self._backup_passphrase()
             elif choice == "Email reports":

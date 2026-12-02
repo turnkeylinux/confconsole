@@ -59,20 +59,38 @@ class BackupMenuTests(unittest.TestCase):
     @patch('confconsole.os.path.isdir', return_value=False)
     def test_menu_shows_status_and_setup_without_rollback(self, _isdir):
         self.ui._backup_connect = Mock(return_value=True)
-        self.ui._backup_status = Mock(return_value=(11, 'Backups: Ready to set up'))
+        self.ui.backup_controls = Mock(return_value=(11, 'Setup needs attention', 'Set up backups', 'backup_setup'))
         self.ui.console.menu.return_value = ('cancel', '')
         self.assertEqual(self.ui._adv_backup(), 'advanced')
         title, text, choices = self.ui.console.menu.call_args.args
         self.assertEqual(title, 'Backups')
-        self.assertIn('Ready to set up', text)
+        self.assertIn('Setup needs attention', text)
         self.assertNotIn('rollback', text.lower())
-        self.assertEqual([name for name, _ in choices], ['Setup', 'Email reports', 'Restore'])
+        self.assertEqual([name for name, _ in choices], ['Backup', 'Email reports', 'Restore'])
+
+    def test_legacy_backup_remains_available_as_explicit_saved_account_action(self):
+        ui = self.ui
+        ui._backup_connect = Mock(return_value=True)
+        ui._backup_status = Mock(return_value=(0, 'Backup ID #1'))
+        ui.backup_progress = Mock(return_value=subprocess.CompletedProcess(
+            [], 13, '{"status":"action_required","plan":"unknown","existing_backup":false,'
+                    '"issues":[{"code":"account_review","action_url":"/backups/"}]}', ''))
+        ui.backup_create = Mock()
+        ui.console.menu.side_effect = [('ok', 'Saved backup'), ('cancel', '')]
+        ui.console.yesno.return_value = 'ok'
+        with patch('confconsole.local_hub_status', return_value={
+            'connection_status': 'linked', 'device_id': 'a' * 32,
+        }):
+            self.assertEqual('advanced', ui._adv_backup())
+        ui.backup_create.assert_called_once_with(first_backup=False)
+        self.assertIn('saved backup connection', ui.console.yesno.call_args.args[0])
+        ui.backup_progress.assert_called_once()
 
     def test_success_email_preference_can_be_enabled_and_disabled(self):
         import tempfile
         from pathlib import Path
         self.ui._backup_connect = Mock(return_value=True)
-        self.ui._backup_status = Mock(return_value=(0, 'Ready'))
+        self.ui.backup_controls = Mock(return_value=(0, 'Ready', 'Create backup', 'backup_from_menu'))
         self.ui.console.yesno.return_value = 'ok'
         with tempfile.TemporaryDirectory() as directory:
             flag = str(Path(directory) / 'email-success')
@@ -87,7 +105,7 @@ class BackupMenuTests(unittest.TestCase):
     @patch('confconsole.os.path.isdir', return_value=True)
     def test_menu_offers_rollback_only_as_an_available_action(self, _isdir):
         self.ui._backup_connect = Mock(return_value=True)
-        self.ui._backup_status = Mock(return_value=(0, 'Backups: Backup ID #1'))
+        self.ui.backup_controls = Mock(return_value=(0, 'Backup ID #1', 'Create backup', 'backup_from_menu'))
         self.ui.console.menu.return_value = ('cancel', '')
         self.assertEqual(self.ui._adv_backup(), 'advanced')
         _, text, choices = self.ui.console.menu.call_args.args
