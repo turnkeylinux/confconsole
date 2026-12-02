@@ -229,19 +229,20 @@ class MainScreenTests(unittest.TestCase):
         status.start()
         self.addCleanup(status.stop)
 
-    def run_screen(self, choice, advanced_enabled=True, backup_state=11):
+    def run_screen(self, choice, advanced_enabled=True, backup_state=11, existing_backup=False):
         ui = confconsole.TurnkeyConsole.__new__(confconsole.TurnkeyConsole)
         ui.advanced_enabled = advanced_enabled
         ui.console = Mock()
         ui.console.actionbox.return_value = choice
+        ui.console.msgbox.return_value = choice
         ui._get_filtered_ifnames = Mock(return_value=['eth0'])
         ui._get_default_nic = Mock(return_value='eth0')
         ui._get_public_ipaddr = Mock(return_value='192.0.2.1')
         ui.appname = 'Test'
-        ui._backup_status = Mock(return_value=(backup_state, 'TKLBAM status'))
+        ui._backup_status = Mock(return_value=(backup_state, 'Backups: Backup ID #4, Updated Wed 2026-12-02 05:53'))
         ui.check_backup_readiness = Mock(return_value={
-            "status": "ready" if backup_state == 10 else "action_required",
-            "existing_backup": False, "plan": "free", "issues": [],
+            "status": "ready" if backup_state == 10 or existing_backup else "action_required",
+            "existing_backup": existing_backup, "plan": "free", "issues": [],
         })
         with patch('confconsole.local_hub_status', return_value={'connection_status': 'linked'}), \
              patch('confconsole.notification_recipient', return_value='Security contact: admin@example.net'), \
@@ -275,6 +276,15 @@ class MainScreenTests(unittest.TestCase):
         self.assertEqual(result, 'backup_from_menu')
         self.assertIn('Backups:         Ready for first backup', ui.console.actionbox.call_args.args[1])
         self.assertEqual(ui.console.actionbox.call_args.args[2:], ('Create first backup', 'Advanced Menu'))
+
+    def test_completed_backup_shows_details_and_advanced_menu(self):
+        ui, result = self.run_screen('ok', backup_state=0, existing_backup=True)
+        self.assertEqual(result, 'advanced')
+        ui.console.actionbox.assert_not_called()
+        text = ui.console.msgbox.call_args.args[1]
+        self.assertIn('Backup ID #4', text)
+        self.assertIn('Updated Wed 2026-12-02 05:53', text)
+        self.assertEqual(ui.console.msgbox.call_args.kwargs['button_label'], 'Advanced Menu')
 
     def test_failed_update_offers_install_before_advanced_on_standard_screen(self):
         terminal = os.terminal_size((80, 24))

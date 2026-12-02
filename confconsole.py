@@ -1273,6 +1273,8 @@ class TurnkeyConsole:
         update_failed = update_status.startswith(("Daily update failed", "Manual update failed",
                                                   "Update could not be verified", "Skipped during setup"))
         _, tklbam_status, backup_action, backup_route = self.backup_controls(hub_state)
+        if backup_action == "Create backup":
+            backup_action = ""
         text += "\n\n" + hub_service_lines(
             hub_state, tklbam_status, notification_recipient(), dns_hostname, compact, update_status,
             backup_checked=hub_state.get("connection_status") == "linked",
@@ -1440,7 +1442,7 @@ class TurnkeyConsole:
         state, status = self._backup_status()
         if decision["status"] == "ready":
             if decision["existing_backup"]:
-                return state, "Backup destination ready", "Create backup", "backup_from_menu"
+                return state, status, "Create backup", "backup_from_menu"
             return state, "Ready for first backup", "Create first backup", "backup_from_menu"
         if decision["status"] == "action_required":
             return state, "Setup needs attention", "Set up backups", "backup_setup"
