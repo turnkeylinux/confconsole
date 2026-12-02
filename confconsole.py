@@ -1480,7 +1480,7 @@ class TurnkeyConsole:
                 if choice == "Try backup":
                     return self.backup_from_menu()
             else:
-                text += "\n\nAfter making any changes in the Hub, return here and choose Continue."
+                text += "\n\nAfterwards return here and choose Continue."
                 if self.console.yesno(text, title="Set up backups", autosize=True,
                                       ok_label="Continue", cancel_label="Back") != self.OK:
                     break
@@ -1846,7 +1846,9 @@ class TurnkeyConsole:
             return "advanced"
         state = local_hub_status()
         if state.get("connection_status") == "linked":
-            self.check_backup_readiness(state.get("device_id"), retry=True)
+            decision = self.check_backup_readiness(state.get("device_id"), retry=True)
+            if decision["status"] == "action_required" and not self._backup_legacy:
+                self.backup_setup()
         while True:
             state, status, action, route = self.backup_controls(local_hub_status())
             rollback = os.path.isdir("/var/backups/tklbam-rollback")

@@ -56,6 +56,41 @@ class BackupSetupTests(unittest.TestCase):
         self.ui.backup_progress.assert_called_once()
         self.assertIn('https://hub.turnkeylinux.org' + target, self.ui.console.yesno.call_args.args[0])
 
+    def test_advanced_backup_shows_disabled_access_guidance_before_restore_menu(self):
+        ui = self.ui
+        ui._backup_connect = Mock(return_value=True)
+        ui._backup_status = Mock(return_value=(0, 'Backup ID #1'))
+        ui.backup_progress = Mock(return_value=self.setup_decision([('access_required', '/s/4')]))
+        ui.console.yesno.return_value = 'cancel'
+        ui.console.menu.side_effect = [('ok', 'Restore'), ('cancel', '')]
+        ui._backup_restore = Mock()
+        with self.link():
+            self.assertEqual('advanced', ui._adv_backup())
+        first_dialog = ui.console.method_calls[0]
+        self.assertEqual('yesno', first_dialog[0])
+        self.assertIn('https://hub.turnkeylinux.org/s/4', first_dialog.args[0])
+        self.assertTrue(first_dialog.args[0].endswith('Afterwards return here and choose Continue.'))
+        self.assertEqual('Back', first_dialog.kwargs['cancel_label'])
+        ui._backup_restore.assert_called_once_with()
+        ui.backup_progress.assert_called_once()
+
+    def test_advanced_backup_continue_checks_again_and_offers_first_backup(self):
+        ui = self.ui
+        ui._backup_connect = Mock(return_value=True)
+        ui._backup_status = Mock(return_value=(11, 'Uninitialized'))
+        ui.backup_progress = Mock(side_effect=[
+            self.setup_decision([('access_required', '/s/4')]), self.setup_decision(),
+        ])
+        ui.console.yesno.return_value = 'ok'
+        ui.console.menu.return_value = ('cancel', '')
+        ui.backup_create = Mock()
+        with self.link():
+            self.assertEqual('advanced', ui._adv_backup())
+        self.assertEqual(2, ui.backup_progress.call_count)
+        self.assertEqual('Continue', ui.console.yesno.call_args.kwargs['ok_label'])
+        self.assertIn(('Backup', 'Create first backup'), ui.console.menu.call_args.args[2])
+        ui.backup_create.assert_not_called()
+
     def test_paid_setup_explains_coverage_before_requesting_aws(self):
         self.ui.backup_progress = Mock(return_value=self.setup_decision(
             [("aws_required", "/amazon/account/register/?next=backup")], plan="paid"))
